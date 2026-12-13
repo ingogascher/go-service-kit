@@ -27,7 +27,7 @@ RUN curl -fsSL -o /tmp/golangci-lint.tar.gz \
     && GOBIN=/usr/local/bin go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}" \
     && rm -rf /root/.cache
 COPY go.mod go.sum ./
-RUN go mod download && chmod -R a+rwX /go/pkg/mod   # go list -m -u (outdated) schreibt in den Modul-Cache
+RUN go mod download && mkdir -p /go/pkg/sumdb && chmod -R a+rwX /go/pkg   # go list -m -u (outdated) schreibt in Modul-Cache und sumdb
 # -buildvcs=false: das .git eines Submoduls liegt außerhalb des Mounts
 ENV GOFLAGS="-mod=readonly -buildvcs=false"
 # Der Dev-Container läuft als Benutzer des Hosts (docker-compose.dev.yml); ohne Angabe nie als root.
