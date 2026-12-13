@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/ingogascher/go-service-kit/jsonhttp"
+	"github.com/ingogascher/go-service-kit/jsonhttp/jsonhttptest"
 	"github.com/ingogascher/go-service-kit/tokencheck"
 	"github.com/ingogascher/go-service-kit/tokencheck/tokentest"
 )
@@ -39,12 +40,7 @@ func notesRouter(t *testing.T, withBare bool) (http.Handler, *atomic.Int32) {
 }
 
 // isNotFoundJSON: 404, Content-Type application/json, body exactly {"error": "not_found"}, no Location.
-func isNotFoundJSON(w *httptest.ResponseRecorder) bool {
-	var body map[string]any
-	return w.Code == http.StatusNotFound && w.Header().Get("Content-Type") == "application/json" &&
-		json.Unmarshal(w.Body.Bytes(), &body) == nil && maps.Equal(body, map[string]any{"error": "not_found"}) &&
-		w.Header().Get("Location") == ""
-}
+func isNotFoundJSON(w *httptest.ResponseRecorder) bool { return jsonhttptest.IsNotFound(w) }
 
 // 015 TC-008 — the router of the module answers an unnormalized path with a JSON 404 and runs no handler (S-018,
 // S-019).
