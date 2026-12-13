@@ -1,9 +1,75 @@
 # go-service-kit
 
 Versioniertes Go-Modul `github.com/ingogascher/go-service-kit`: API-Gateway, Auth-Service und die Go-Bausteine der
-Microservice-Projekte aus `my-claude-template`. Ein Projekt bindet es per `go get` ein und verdrahtet nur noch
-(Konfiguration, Routentabelle, Rollen, Erweiterungen).
+Microservice-Projekte aus `my-claude-template`. Ein Projekt bindet es per `go get` in einer Version `vX.Y.Z` ein und
+verdrahtet nur noch: Konfiguration, Routentabelle, Rollen-Set und seine Erweiterungen. Lizenz: MIT (`LICENSE`).
 
-> Im Aufbau (Vorhaben 012). Die Beschreibung der Pakete und Erweiterungspunkte folgt mit `v0.1.0`.
+## Pakete
 
-Lizenz: MIT (`LICENSE`).
+| Paket | Inhalt |
+|---|---|
+| `gateway` | API-Gateway: Weiterleiten nach Routentabelle, Token-Prüfung, Erneuern, Herkunft, Größe, Client-Adresse; `gateway.Main(gateway.Project{…})` |
+| `auth` | Auth-Service: Login, Erneuern, Logout, eigener Benutzer, Passwort, Benutzerverwaltung, Benutzer-Events; `auth.Main(auth.Options{…})` |
+| `auth/events` | eingebettetes Event-Schema `auth.user_changed.v1` mit Beispielen und Gegenbeispielen |
+| `contracts`, `cmd/contracts` | schreibt die Events des Moduls in die Registry eines Vertrags-Repos (`sync`) bzw. vergleicht (`check`) |
+| `tokencheck` | Token-Prüfung, Routentabelle der Services (`Register`), Rollen-Set; `tokencheck/tokentest` für Tests |
+| `messaging`, `rabbitmqsetup`, `cmd/rabbitmq-setup` | Events über RabbitMQ: Outbox, Empfang, Aufbau aus der Registry |
+| `overview`, `cmd/overview` | Generator der Übersicht unter `docs/overview/` und des Abdeckungsberichts |
+| `server`, `jsonhttp`, `observability`, `clientaddr`, `contracttest` | HTTP-Server, JSON-Antworten, Logs und Traces, Client-Adresse, Vertragstests |
+
+Werkzeuge laufen als Befehle des Moduls, z. B. `go run github.com/ingogascher/go-service-kit/cmd/overview` (in einem
+Go-Repo mit der Version aus `go.mod`, sonst mit `@vX.Y.Z`).
+
+## Erweiterungspunkte
+
+Jeder Punkt hat eine Vorgabe; ein Fehler in der Angabe hält die Komponente beim Start an, die Meldung nennt die Stelle.
+
+### Rollen-Set (`auth.Options.Roles`, `gateway.Project.Roles`, `tokencheck.Config.Roles`)
+- **Vorgabe:** `admin`, `user`, `guest`.
+- Rollennamen: `a–z`, `0–9`, `_`, beginnend mit einem Buchstaben, keiner doppelt; sonst startet Gateway, Auth-Service
+  bzw. Service nicht, die Meldung nennt den Namen. Der Auth-Service braucht `admin` (Benutzerverwaltung).
+- Ein Token mit einer Rolle außerhalb des Sets ist ungültig (401). Hat ein Benutzer in der Datenbank eine Rolle
+  außerhalb des Sets, startet der Auth-Service nicht; die Meldung nennt die Rolle, keinen Benutzer.
+- Jede Komponente bekommt dasselbe Set; das Gateway entscheidet nie nach der Rolle.
+
+### Routentabelle (`gateway.Project.Routes`, `[]tokencheck.Route`)
+- Ein Weg ist öffentlich (`Public: true`, ohne Token-Prüfung) oder nennt Rollen; ohne Angabe, mit beidem, mit einer
+  Rolle außerhalb des Sets oder doppelt: `Register` gibt einen Fehler mit dem Weg, der Service startet nicht.
+- Gateway: doppelter Weg (Methode und Pfad) oder ein Ziel-Service ohne gültige Adresse (`<NAME>_URL`) hält den Start an.
+
+### Eigene Passwortregel (`auth.Options.PasswordRule`)
+- **Vorgabe:** keine; es gelten nur die Passwortregeln (12–128 Zeichen, nicht gleich dem Namen).
+- Die Regel gibt einen Grund (`a–z`, `_`) oder `""` zurück; sie gilt überall, wo die Passwortregeln gelten (eigenes
+  Passwort, Anlegen, Zurücksetzen, erster Admin). Verletzt ein Passwort beide, gewinnt der Grund der Passwortregeln.
+  Ein Grund außerhalb der Form wird als `password_rule` gemeldet. Erster Admin mit verletztem Passwort: kein Start.
+
+### Laufzeiten (`AUTH_TOKEN_TTL`, `AUTH_IDLE_TIMEOUT`, `AUTH_SESSION_MAX_AGE`)
+- **Vorgabe:** 30 Minuten, 60 Minuten, 7 Tage. Ein nicht positiver Wert hält Gateway bzw. Auth-Service an; die Meldung
+  nennt die Einstellung.
+
+### Eigene Claims (`auth.Options.Claims`)
+- **Vorgabe:** keine; das Token enthält nur `sub`, `sid`, `name`, `role`, `iss`, `iat`, `exp`.
+- `Names` nennt die Claims, `Values(ctx, db, userID)` liefert sie bei Login und bei jedem Erneuern neu; nur genannte
+  kommen ins Token. Ein Name eines festen Claims hält den Start an. Antworten des Auth-Service enthalten sie nie.
+- Kann `Values` nicht liefern: Login bzw. Erneuern antwortet 503; beim Login beginnt keine Sitzung und es zählt nicht
+  als Fehlversuch, beim Erneuern bleibt die Sitzung, wie sie ist.
+- Services lesen einen Claim nur aus dem geprüften Token: `tokencheck.IdentityFrom(ctx)` → `Identity.Claim(name)`.
+
+### Hook bei Benutzeränderung (`auth.Options.OnUserChange`)
+- **Vorgabe:** keiner.
+- Aufruf bei jeder Änderung, die ein Benutzer-Event auslöst (angelegt, Rolle, deaktiviert, reaktiviert; auch der erste
+  Admin), mit Benutzer-ID, Art, Rolle und Status, in der Transaktion der Änderung (`auth.DB`). Abgelehnte Änderungen
+  rufen ihn nicht auf. Meldet er einen Fehler, findet die Änderung nicht statt: Antwort 500, kein Event; beim ersten
+  Admin startet der Auth-Service nicht.
+
+### Migrationen des Projekts (`auth.Options.Migrations`)
+- **Vorgabe:** keine. Der Befehl `migrate` wendet erst die Migrationen des Moduls an (Buchhaltung
+  `go_service_kit_migrations`), dann die des Projekts (Buchhaltung `schema_migrations`); die Nummern sind unabhängig.
+- Scheitert eine Migration, endet `migrate` mit Exit ≠ 0 und nennt sie; die folgenden laufen nicht.
+- Datenbanken von vor dem Modul (Auth-Service aus dem Template bis 0.8): die Versionen 1–3 wandern beim ersten Lauf in
+  die Buchhaltung des Moduls, eigene Migrationen des Projekts bleiben gebucht.
+
+## Entwicklung
+
+`make dev-up` startet Dev-Container, Test-Datenbank und Test-Broker; `make cs-fast` ist die schnelle Prüfung,
+`make quality` das Gate (`cs` → `audit` → `tests`). Die CI läuft bei einem Versions-Tag und von Hand.
