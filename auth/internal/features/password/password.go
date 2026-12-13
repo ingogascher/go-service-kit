@@ -41,7 +41,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	id, _ := tokencheck.IdentityFrom(ctx)
 	var req request
-	if err := jsonhttp.Decode(r, web.MaxBodyBytes, &req); err != nil || req.Current == "" || req.New == "" {
+	if err := web.Decode(r, &req); err != nil || req.Current == "" || req.New == "" {
 		jsonhttp.Error(w, http.StatusBadRequest, "invalid_request")
 		return
 	}

@@ -54,7 +54,7 @@ type request struct {
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var req request
-	if err := jsonhttp.Decode(r, web.MaxBodyBytes, &req); err != nil || req.Name == "" || req.Password == "" {
+	if err := web.Decode(r, &req); err != nil || req.Name == "" || req.Password == "" {
 		jsonhttp.Error(w, http.StatusBadRequest, "invalid_request")
 		return
 	}
