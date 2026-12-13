@@ -205,10 +205,11 @@ func (v *Verifier) Verify(ctx context.Context, raw string) (Identity, error) {
 	if err != nil && !expired {
 		return Identity{}, ErrInvalid
 	}
-	id, ok := identityOf(c)
+	id, ok := identityOf(c, v.cfg.RoleSet())
 	if !ok {
 		return Identity{}, ErrInvalid
 	}
+	id.Claims = ownClaims(raw)
 	if expired {
 		return id, ErrExpired
 	}
@@ -222,9 +223,9 @@ func onlyExpired(err error) bool {
 		!errors.Is(err, jwt.ErrTokenNotValidYet) && !errors.Is(err, jwt.ErrTokenUsedBeforeIssued)
 }
 
-func identityOf(c claims) (Identity, bool) {
-	role, ok := ParseRole(c.Role)
-	if !ok || !canonicalUUID.MatchString(c.Subject) || c.Name == "" || c.SessionID == "" || c.ExpiresAt == nil {
+func identityOf(c claims, set []Role) (Identity, bool) {
+	role := Role(c.Role)
+	if !hasRole(role, set) || !canonicalUUID.MatchString(c.Subject) || c.Name == "" || c.SessionID == "" || c.ExpiresAt == nil {
 		return Identity{}, false
 	}
 	return Identity{UserID: c.Subject, Name: c.Name, Role: role, SessionID: c.SessionID, ExpiresAt: c.ExpiresAt.Time}, true
@@ -303,9 +304,12 @@ type Route struct {
 // Register registers the routes on mux, each with roles behind RequireRoles(v, roles...), a public one without. A
 // route table that is open or contradictory is an error naming the route: the service does not start.
 func Register(mux *http.ServeMux, v *Verifier, routes []Route) error {
+	if err := checkTable(routes, v.cfg.RoleSet()); err != nil {
+		return err
+	}
 	for _, route := range routes {
 		handler := route.Handler
-		if route.Roles != nil {
+		if !route.Public {
 			handler = RequireRoles(v, route.Roles...)(handler)
 		}
 		mux.Handle(route.Pattern, handler)
