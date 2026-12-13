@@ -2,13 +2,13 @@ package unit
 
 import (
 	"errors"
-	"net/http"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/ingogascher/go-service-kit/gateway"
+	"github.com/ingogascher/go-service-kit/jsonhttp"
 	"github.com/ingogascher/go-service-kit/tokencheck"
 
 	"github.com/ingogascher/go-service-kit/auth"
@@ -69,7 +69,7 @@ func TestTC012_015_RoleSetDefaultAndRefusal(t *testing.T) {
 			case "service":
 				cfg := tokencheck.Config{Issuer: "auth-service", Roles: tc.roles}
 				v := tokencheck.NewVerifier(nil, cfg)
-				check = func() error { return tokencheck.Register(http.NewServeMux(), v, nil) }
+				check = func() error { return tokencheck.Register(jsonhttp.NewServeMux(), v, nil) }
 				set = cfg.RoleSet
 			}
 

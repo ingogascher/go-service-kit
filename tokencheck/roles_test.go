@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ingogascher/go-service-kit/jsonhttp"
 	"github.com/ingogascher/go-service-kit/tokencheck"
 	"github.com/ingogascher/go-service-kit/tokencheck/tokentest"
 )
@@ -46,7 +47,7 @@ func TestTC012_013_NoStartWithOpenOrContradictoryRouteTable(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			// given: the role set of the test project; the route table of the case
 			v := verifierOf(t, projectRoles)
-			mux := http.NewServeMux()
+			mux := jsonhttp.NewServeMux()
 
 			// when: the table is registered
 			var err error
@@ -93,7 +94,7 @@ func TestTC012_014_PublicRouteWithoutTokenCheck(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			// given: a service with GET /a public and GET /b for all roles; the cookie of the case
-			mux := http.NewServeMux()
+			mux := jsonhttp.NewServeMux()
 			if err := tokencheck.Register(mux, verifierOf(t, nil), []tokencheck.Route{
 				{Pattern: "GET /a", Public: true, Handler: ok},
 				{Pattern: "GET /b", Roles: tokencheck.AllRoles, Handler: ok},

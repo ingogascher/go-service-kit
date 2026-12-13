@@ -24,7 +24,8 @@ Die Komponenten halten sich genauer an ihre Verträge (Vorhaben 015).
   - Router des Moduls (`jsonhttp.NewServeMux`; Gateway, Auth-Service, jeder Service): ein unnormalisierter Pfad
     (`//`, `.`, `..`, auch prozent-kodiert, oder die Wurzel eines Teilbaums ohne Schrägstrich) antwortet 404
     `{"error": "not_found"}` statt 307 mit HTML. `jsonhttp.NewServeMux` liefert dafür `*jsonhttp.ServeMux` (bettet
-    `*http.ServeMux` ein); `tokencheck.Register` nimmt jeden Router mit `Handle` (`tokencheck.Router`).
+    `*http.ServeMux` ein); `tokencheck.Register` nimmt diesen Router (`*jsonhttp.ServeMux` statt `*http.ServeMux`), damit
+    jeder Service seine Wege am Router des Moduls registriert.
 - **Events:** kein `auth.user_changed.v1` mehr bei einem Aufruf ohne Änderung; das Schema bleibt.
 
 ## v0.1.0
