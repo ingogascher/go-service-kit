@@ -32,7 +32,8 @@ case $step in
     lint)
         # fmt --diff zeigt die Abweichung, endet aber nicht immer mit Exit 1: jede Ausgabe ist ein Befund.
         status=0
-        out=$(golangci-lint fmt --diff) && [ -z "$out" ] || { echo "$out"; echo "nicht formatiert: make format" >&2; status=1; }
+        out=$(golangci-lint fmt --diff) || status=1
+        [ -z "$out" ] || { echo "$out"; echo "nicht formatiert: make format" >&2; status=1; }
         golangci-lint run ./... || status=1
         shellcheck scripts/*.sh || status=1
         exit "$status" ;;

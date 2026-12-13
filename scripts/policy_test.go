@@ -44,7 +44,7 @@ func worktreeCopy(t *testing.T) string {
 			return err
 		}
 		info, _ := d.Info()
-		return os.WriteFile(filepath.Join(dir, rel), b, info.Mode().Perm())
+		return os.WriteFile(filepath.Join(dir, rel), b, info.Mode().Perm()) //nolint:gosec // G703: inside the test's temporary tree
 	})
 	if err != nil {
 		t.Fatalf("given: copy: %v", err)
