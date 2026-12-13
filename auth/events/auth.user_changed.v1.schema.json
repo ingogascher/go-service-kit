@@ -8,7 +8,7 @@
   "additionalProperties": false,
   "properties": {
     "user_id": { "type": "string", "format": "uuid", "description": "ID des Benutzers" },
-    "role": { "enum": ["admin", "user", "guest"], "description": "Rolle nach der Änderung" },
+    "role": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$", "description": "Rolle nach der Änderung, aus dem Rollen-Set des Projekts (Vorgabe admin, user, guest)" },
     "status": { "enum": ["active", "deactivated"], "description": "Status nach der Änderung" },
     "changed_at": { "type": "string", "format": "date-time", "description": "Zeitpunkt der Änderung (UTC)" }
   }

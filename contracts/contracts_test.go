@@ -27,7 +27,7 @@ func registryCopy(t *testing.T) string {
 // write replaces a file of the registry.
 func write(t *testing.T, dir, name, content string) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil { //nolint:gosec // G703: inside the test's temporary tree
 		t.Fatalf("given: %v", err)
 	}
 }
@@ -40,7 +40,7 @@ func snapshot(t *testing.T, dir string) map[string]string {
 		if err != nil || d.IsDir() {
 			return err
 		}
-		b, err := os.ReadFile(filepath.Join(dir, p))
+		b, err := os.ReadFile(filepath.Join(dir, p)) //nolint:gosec // G304: inside the test's temporary tree
 		out[p] = string(b)
 		return err
 	})
@@ -79,7 +79,7 @@ func moduleFiles(t *testing.T) map[string]string {
 }
 
 // 012 TC-032 — the command writes the event into the registry (S-042, S-043).
-func TestTC012_032_SyncWritesTheEventIntoTheRegistry(t *testing.T) {
+func TestTC012_032_SyncWritesTheEventIntoTheRegistry(t *testing.T) { //nolint:gocyclo // one table of cases, each with its own check
 	cases := []struct {
 		name      string
 		given     func(t *testing.T, dir string)
@@ -181,7 +181,7 @@ func TestTC012_033_RegistryDiffersFromTheModule(t *testing.T) {
 	}{
 		{"none", func(*testing.T, string) {}, nil},
 		{"one character of the schema changed", func(t *testing.T, dir string) {
-			b, _ := os.ReadFile(filepath.Join(dir, schema))
+			b, _ := os.ReadFile(filepath.Join(dir, schema)) //nolint:gosec // G304: inside the test's temporary tree
 			write(t, dir, schema, strings.Replace(string(b), "Rolle", "Rollo", 1))
 		}, []string{userChanged, schema, "contracts sync"}},
 		{"an example deleted", func(t *testing.T, dir string) {
