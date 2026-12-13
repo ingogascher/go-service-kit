@@ -400,6 +400,7 @@ func TestTC012_028_HookFailsOrChangeFailsAfterIt(t *testing.T) {
 			t.Fatal("clara, a row of the hook or an event stayed")
 		}
 	})
+	t.Run("hook reports a unique violation of its own table", hookReportsUniqueViolation)
 	t.Run("change fails after the hook", func(t *testing.T) {
 		// given: the hook of the test project succeeds; a rule that only takes hold at the end of the transaction
 		// refuses every new user (test fixture), signed in as admin
@@ -440,6 +441,35 @@ func TestTC012_028_HookFailsOrChangeFailsAfterIt(t *testing.T) {
 			t.Fatalf("%d users (%v), want none", n, err)
 		}
 	})
+}
+
+// hookReportsUniqueViolation is the case of TC-028 where the hook reports a unique violation of its own table: it is
+// an error of the hook (500 internal_error), never a taken name.
+func hookReportsUniqueViolation(t *testing.T) {
+	// given: a hook that writes the tenant row of the user twice (unique violation in testprojekt_tenants), signed
+	// in as admin
+	duplicateHook := func(ctx context.Context, d auth.DB, c auth.UserChange) error {
+		for range 2 {
+			if _, err := d.Exec(ctx, "INSERT INTO testprojekt_tenants (user_id, tenant) VALUES ($1, 'nord')", c.UserID); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	a := support.Start(t, testProject(func(p auth.Options, o *auth.Options) { o.OnUserChange, o.Migrations = duplicateHook, p.Migrations }))
+	token := adminToken(t, a)
+	events := outboxCount(t, a)
+
+	// when: admin creates clara
+	w := a.Do(http.MethodPost, "/auth/users", map[string]string{"name": "clara", "role": "user", "password": claraSecret}, token, "")
+
+	// then
+	if w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), "internal_error") {
+		t.Fatalf("answer %d %s, want 500 internal_error", w.Code, w.Body)
+	}
+	if userID(a, "clara") != "" || outboxCount(t, a) != events {
+		t.Fatal("clara or an event stayed")
+	}
 }
 
 // 012 TC-052 — a database from before the switch takes a new role (S-039, S-025).

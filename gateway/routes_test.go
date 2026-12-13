@@ -63,6 +63,8 @@ func TestTC012_011_NoStartWithContradictoryRouteTable(t *testing.T) {
 		{"POST /x twice", []gateway.Route{route("POST", "/x", "konto"), route("POST", "/x", "konto")}, "http://konto:8080", "POST /x"},
 		{"upstream konto without an address", []gateway.Route{route("POST", "/x", "konto")}, "", "konto"},
 		{"upstream konto with the address kein url", []gateway.Route{route("POST", "/x", "konto")}, "kein url", "konto"},
+		{"route GET /x without an upstream", []gateway.Route{route("GET", "/x", "")}, "http://konto:8080", "GET /x"},
+		{"upstream konto with the address http://:9000 (no host)", []gateway.Route{route("POST", "/x", "konto")}, "http://:9000", "konto"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

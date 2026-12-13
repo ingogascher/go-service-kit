@@ -135,9 +135,9 @@ func TestTC012_021_LifetimesDefaultsAndInvalidValues(t *testing.T) {
 	cases := []struct {
 		name      string
 		component string
-		code      auth.Lifetimes    // auth: the lifetimes set in code (auth.Options)
-		env       map[string]string // auth: the settings of the environment (a 0 in code means "not given")
-		idle      time.Duration     // gateway: the idle timeout of the case
+		code      auth.Lifetimes    // the lifetimes set in code (auth.Options, gateway.Project)
+		env       map[string]string // the settings of the environment (a 0 in code means "not given")
+		idle      time.Duration     // gateway: the idle timeout of its configuration (0: from the project)
 		want      lifetimes
 		wantErr   string
 	}{
@@ -145,6 +145,7 @@ func TestTC012_021_LifetimesDefaultsAndInvalidValues(t *testing.T) {
 		{"auth, token 15 min", "auth", auth.Lifetimes{TokenTTL: 15 * time.Minute}, nil, 0, lifetimes{15 * time.Minute, 60 * time.Minute, 7 * 24 * time.Hour}, ""},
 		{"auth, maximum age 0", "auth", auth.Lifetimes{}, map[string]string{"AUTH_SESSION_MAX_AGE": "0s"}, 0, lifetimes{}, "AUTH_SESSION_MAX_AGE"},
 		{"gateway, idle -1 min", "gateway", auth.Lifetimes{}, nil, -time.Minute, lifetimes{}, "IdleTimeout"},
+		{"gateway, idle 240 min in code, 60 min in the environment", "gateway", auth.Lifetimes{IdleTimeout: 240 * time.Minute}, map[string]string{"AUTH_IDLE_TIMEOUT": "60m"}, 0, lifetimes{idle: 240 * time.Minute}, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -167,6 +168,11 @@ func TestTC012_021_LifetimesDefaultsAndInvalidValues(t *testing.T) {
 				var l auth.Lifetimes
 				l, err = auth.Options{Lifetimes: tc.code}.SessionLifetimes(func(k string) string { return env[k] })
 				got = lifetimes{l.TokenTTL, l.IdleTimeout, l.SessionMaxAge}
+			} else if tc.idle == 0 {
+				var cfg gateway.Config
+				env["PROJECT_URL"] = "http://localhost:8080"
+				cfg, err = gateway.Project{Lifetimes: tc.code}.Config(func(k string) string { return env[k] })
+				got = lifetimes{idle: cfg.IdleTimeout}
 			} else {
 				err = gw.Validate()
 			}
