@@ -34,11 +34,7 @@ func withRoles(extra ...tokencheck.Role) support.Option {
 // outboxCount counts the stored events.
 func outboxCount(t *testing.T, a *support.App) int {
 	t.Helper()
-	var n int
-	if err := a.Pool.QueryRow(context.Background(), "SELECT count(*) FROM event_outbox").Scan(&n); err != nil {
-		t.Fatal(err)
-	}
-	return n
+	return len(a.StoredEvents(t))
 }
 
 // roleInList is the role of the user with the name in the user list ("" not listed).

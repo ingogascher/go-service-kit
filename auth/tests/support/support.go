@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ingogascher/go-service-kit/observability"
@@ -307,4 +308,29 @@ func Claims(t *testing.T, token string) map[string]any {
 func Header(t *testing.T, token string) map[string]any {
 	t.Helper()
 	return decodeSegment(t, strings.Split(token, ".")[0])
+}
+
+// StoredEvent is an event the service stored in its outbox to publish (messaging.OutboxTable).
+type StoredEvent struct {
+	Position          int64
+	Name, Body, Trace string
+}
+
+// StoredEvents are the events in the outbox of the service, in the order of their position.
+func (a *App) StoredEvents(t *testing.T) []StoredEvent {
+	t.Helper()
+	rows, err := a.Pool.Query(context.Background(),
+		"SELECT position, name, body::text, trace::text FROM event_outbox ORDER BY position")
+	if err != nil {
+		t.Fatalf("reading the stored events: %v", err)
+	}
+	events, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (StoredEvent, error) {
+		var e StoredEvent
+		err := r.Scan(&e.Position, &e.Name, &e.Body, &e.Trace)
+		return e, err
+	})
+	if err != nil {
+		t.Fatalf("reading the stored events: %v", err)
+	}
+	return events
 }

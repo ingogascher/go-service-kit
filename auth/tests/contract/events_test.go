@@ -31,22 +31,11 @@ type storedEvent struct {
 // eventsAfter are the stored events after the position, in order.
 func eventsAfter(t *testing.T, a *support.App, position int64) []storedEvent {
 	t.Helper()
-	rows, err := a.Pool.Query(context.Background(),
-		"SELECT name, body::text, trace::text FROM event_outbox WHERE position > $1 ORDER BY position", position)
-	if err != nil {
-		t.Fatalf("reading the stored events: %v", err)
-	}
-	defer rows.Close()
 	var out []storedEvent
-	for rows.Next() {
-		var e storedEvent
-		if err := rows.Scan(&e.name, &e.body, &e.trace); err != nil {
-			t.Fatal(err)
+	for _, e := range a.StoredEvents(t) {
+		if e.Position > position {
+			out = append(out, storedEvent{name: e.Name, body: e.Body, trace: e.Trace})
 		}
-		out = append(out, e)
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatal(err)
 	}
 	return out
 }
@@ -54,11 +43,11 @@ func eventsAfter(t *testing.T, a *support.App, position int64) []storedEvent {
 // lastPosition is the position of the last stored event (0: none).
 func lastPosition(t *testing.T, a *support.App) int64 {
 	t.Helper()
-	var p int64
-	if err := a.Pool.QueryRow(context.Background(), "SELECT coalesce(max(position), 0) FROM event_outbox").Scan(&p); err != nil {
-		t.Fatalf("reading the stored events: %v", err)
+	events := a.StoredEvents(t)
+	if len(events) == 0 {
+		return 0
 	}
-	return p
+	return events[len(events)-1].Position
 }
 
 // userID is the ID of the user with the name.

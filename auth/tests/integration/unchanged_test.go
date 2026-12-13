@@ -12,8 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
 	"github.com/ingogascher/go-service-kit/tokencheck/tokentest"
 
 	"github.com/ingogascher/go-service-kit/auth"
@@ -30,20 +28,16 @@ type userEvent struct {
 // userEvents are the user events in the outbox, in their order.
 func userEvents(t *testing.T, a *support.App) []userEvent {
 	t.Helper()
-	rows, err := a.Pool.Query(context.Background(), "SELECT body FROM event_outbox WHERE name = 'auth.user_changed.v1' ORDER BY position")
-	if err != nil {
-		t.Fatal(err)
-	}
-	events, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (userEvent, error) {
-		var body []byte
-		var e userEvent
-		if err := r.Scan(&body); err != nil {
-			return e, err
+	var events []userEvent
+	for _, stored := range a.StoredEvents(t) {
+		if stored.Name != "auth.user_changed.v1" {
+			continue
 		}
-		return e, json.Unmarshal(body, &e)
-	})
-	if err != nil {
-		t.Fatal(err)
+		var e userEvent
+		if err := json.Unmarshal([]byte(stored.Body), &e); err != nil {
+			t.Fatal(err)
+		}
+		events = append(events, e)
 	}
 	return events
 }
