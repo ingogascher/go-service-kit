@@ -26,15 +26,20 @@ type Project struct {
 	Lifetimes tokencheck.Lifetimes
 }
 
-// apply puts the settings of the project into the configuration from the environment; a negative lifetime is an error
+// Config is the configuration the gateway of the project runs with: the environment (LoadConfig, with the upstreams of
+// the route table) and the settings of the project in code, which take precedence. A negative lifetime is an error
 // naming it.
-func (p Project) apply(cfg *Config) error {
+func (p Project) Config(getenv func(string) string) (Config, error) {
+	cfg, err := LoadConfig(getenv, upstreams(p.Routes)...)
+	if err != nil {
+		return cfg, err
+	}
 	if err := p.Lifetimes.Check(); err != nil {
-		return fmt.Errorf("gateway: %w", err)
+		return cfg, fmt.Errorf("gateway: %w", err)
 	}
 	cfg.Roles = p.Roles
 	if p.Lifetimes.IdleTimeout != 0 {
 		cfg.IdleTimeout = p.Lifetimes.IdleTimeout
 	}
-	return nil
+	return cfg, nil
 }

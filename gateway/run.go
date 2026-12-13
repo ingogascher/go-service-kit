@@ -21,10 +21,7 @@ func Run(ctx context.Context, getenv func(string) string, out io.Writer, p Proje
 		return err
 	}
 	logger := observability.NewLogger(out, service)
-	cfg, err := LoadConfig(getenv, upstreams(p.Routes)...)
-	if err == nil {
-		err = p.apply(&cfg)
-	}
+	cfg, err := p.Config(getenv)
 	if err != nil {
 		observability.Error(ctx, logger, "configuration invalid", err)
 		return err
