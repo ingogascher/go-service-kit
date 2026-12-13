@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/ingogascher/go-service-kit/gateway"
 	"github.com/ingogascher/go-service-kit/tokencheck"
 )
 
@@ -256,8 +257,9 @@ func splitPattern(pattern string) (string, string) {
 }
 
 // rolesOf evaluates the Roles of an entry: a tokencheck role list, a literal of roles or a variable (local or of the
-// package) holding one; nil is a route without sign-in. Anything else — a call, an unknown identifier — is not read
-// (false), so the overview never calls such a route public.
+// package) holding one; nil is a route without sign-in. A call RoleSet() (the role set of the auth service from
+// auth.Options) reads as the predefined set — the overview does not run the wiring of the project. Anything else — another
+// call, an unknown identifier — is not read (false), so the overview never calls such a route public.
 func rolesOf(e ast.Expr, locals map[string]ast.Expr, depth int) ([]tokencheck.Role, bool) {
 	if depth > 3 {
 		return nil, false
@@ -266,6 +268,10 @@ func rolesOf(e ast.Expr, locals map[string]ast.Expr, depth int) ([]tokencheck.Ro
 	case *ast.SelectorExpr:
 		roles, ok := roleSets[v.Sel.Name]
 		return roles, ok
+	case *ast.CallExpr:
+		if sel, ok := v.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "RoleSet" && len(v.Args) == 0 {
+			return tokencheck.AllRoles, true
+		}
 	case *ast.Ident:
 		if v.Name == "nil" {
 			return nil, true
@@ -312,10 +318,12 @@ type gatewayRoute struct {
 	public                 bool
 }
 
-// gatewayRoutes are the entries of the route list ([]Route{…} of a struct with Method, Path, Upstream, Public)
-// under internal/, in their order.
+// gatewayRoutes are the entries of the route list ([]Route{…} of a struct with Method, Path, Upstream, Public, or
+// []gateway.Route{…} of the module) under internal/ and cmd/, in their order.
 func gatewayRoutes(fsys fs.FS) []gatewayRoute {
 	pkgs, _ := readPackages(fsys, "internal")
+	cmds, _ := readPackages(fsys, "cmd")
+	maps.Copy(pkgs, cmds)
 	var out []gatewayRoute
 	for _, dir := range sortedKeys(pkgs) {
 		consts := stringConstants(pkgs[dir])
@@ -343,8 +351,14 @@ func isLocalRouteList(lit *ast.CompositeLit) bool {
 	if !ok {
 		return false
 	}
-	id, ok := arr.Elt.(*ast.Ident)
-	return ok && id.Name == "Route"
+	switch elt := arr.Elt.(type) {
+	case *ast.Ident:
+		return elt.Name == "Route"
+	case *ast.SelectorExpr:
+		pkg, _ := elt.X.(*ast.Ident)
+		return elt.Sel.Name == "Route" && (pkg == nil || pkg.Name != "tokencheck")
+	}
+	return false
 }
 
 // routeFields are the field names of the struct Route in their order.
@@ -377,7 +391,9 @@ func stringConstants(pkg *goPackage) map[string]string {
 			if spec, ok := n.(*ast.ValueSpec); ok {
 				for i, name := range spec.Names {
 					if i < len(spec.Values) {
-						if s := stringValue(spec.Values[i]); s != "" {
+						if s := moduleString(spec.Values[i]); s != "" {
+							consts[name.Name] = s
+						} else if s := stringValue(spec.Values[i]); s != "" {
 							consts[name.Name] = s
 						}
 					}
@@ -416,7 +432,19 @@ func methodOf(e ast.Expr) string {
 	return stringValue(e)
 }
 
+// moduleString is the value of a string constant of the module the route list of a gateway names, e.g.
+// gateway.UpstreamAuth.
+func moduleString(e ast.Expr) string {
+	if sel, ok := e.(*ast.SelectorExpr); ok && sel.Sel.Name == "UpstreamAuth" {
+		return gateway.UpstreamAuth
+	}
+	return ""
+}
+
 func resolveString(e ast.Expr, consts map[string]string) string {
+	if s := moduleString(e); s != "" {
+		return s
+	}
 	if id, ok := e.(*ast.Ident); ok {
 		return consts[id.Name]
 	}
