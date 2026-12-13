@@ -20,6 +20,22 @@ verdrahtet nur noch: Konfiguration, Routentabelle, Rollen-Set und seine Erweiter
 Werkzeuge laufen als Befehle des Moduls, z. B. `go run github.com/ingogascher/go-service-kit/cmd/overview` (in einem
 Go-Repo mit der Version aus `go.mod`, sonst mit `@vX.Y.Z`).
 
+## Antworten von Gateway und Router
+
+- **Header des Gateways:** jede Antwort trägt `X-Content-Type-Options: nosniff` und `Referrer-Policy: no-referrer` —
+  auch eine des Service; setzt der Service einen anderen Wert, gilt der des Gateways. `Cache-Control: no-store` trägt
+  jede Antwort des Gateways selbst (Fehler, unbekannter Weg, Health) und jede Antwort eines Service ohne eigenen
+  `Cache-Control`. Gibt der Service `Cache-Control` mit einem Wert an (z. B. `max-age=60` für cachebare Inhalte),
+  bleibt sein Wert stehen, auch bei einer Fehlerantwort; ein leerer Wert zählt nicht. Alle anderen Header reicht das
+  Gateway unverändert weiter.
+- **Unnormalisierte Pfade:** der Router des Moduls (`jsonhttp.NewServeMux`, in Gateway, Auth-Service und jedem Service)
+  antwortet auf einen Pfad mit leerem Abschnitt (`//`), einem Abschnitt `.` oder `..` (auch prozent-kodiert) oder auf
+  die Wurzel eines Teilbaums ohne Schrägstrich (`/notizen` zu `GET /notizen/`) mit 404 `{"error": "not_found"}` statt
+  mit einer Weiterleitung; kein Weg läuft. Nennt die Routentabelle den Pfad ohne Schrägstrich selbst, wird er bedient.
+- **Auth-Service:** ein Inhalt mit einem Feld, das der Vertrag des Wegs nicht nennt (auch in anderer Groß- und
+  Kleinschreibung), ist 400 `{"error": "invalid_request"}`; nichts ändert sich, ein Login zählt nicht als Fehlversuch.
+  Jede Antwort 429 der Login-Bremse (Login, eigenes Passwort) trägt `Retry-After` mit den Sekunden bis zur Freigabe.
+
 ## Erweiterungspunkte
 
 Jeder Punkt hat eine Vorgabe; ein Fehler in der Angabe hält die Komponente beim Start an, die Meldung nennt die Stelle.
@@ -66,7 +82,8 @@ Jeder Punkt hat eine Vorgabe; ein Fehler in der Angabe hält die Komponente beim
 - **Vorgabe:** keiner.
 - Aufruf bei jeder Änderung, die ein Benutzer-Event auslöst (angelegt, Rolle, deaktiviert, reaktiviert; auch der erste
   Admin), mit Benutzer-ID, Art, Rolle und Status, in der Transaktion der Änderung (`auth.DB`). Abgelehnte Änderungen
-  rufen ihn nicht auf. Meldet er einen Fehler, findet die Änderung nicht statt: Antwort 500, kein Event; beim ersten
+  rufen ihn nicht auf, ebenso wenig ein Aufruf ohne Änderung (Rolle ändern auf die Rolle, die der Benutzer schon hat,
+  Deaktivieren eines Deaktivierten, Reaktivieren eines Aktiven: Antwort 200 mit dem Benutzer, ohne Event und Logzeile). Meldet er einen Fehler, findet die Änderung nicht statt: Antwort 500, kein Event; beim ersten
   Admin startet der Auth-Service nicht.
 
 ### Migrationen des Projekts (`auth.Options.Migrations`)
