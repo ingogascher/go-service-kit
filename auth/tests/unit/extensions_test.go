@@ -135,15 +135,16 @@ func TestTC012_021_LifetimesDefaultsAndInvalidValues(t *testing.T) {
 	cases := []struct {
 		name      string
 		component string
-		env       map[string]string // auth: the settings of the case
+		code      auth.Lifetimes    // auth: the lifetimes set in code (auth.Options)
+		env       map[string]string // auth: the settings of the environment (a 0 in code means "not given")
 		idle      time.Duration     // gateway: the idle timeout of the case
 		want      lifetimes
 		wantErr   string
 	}{
-		{"auth, none", "auth", nil, 0, lifetimes{30 * time.Minute, 60 * time.Minute, 7 * 24 * time.Hour}, ""},
-		{"auth, token 15 min", "auth", map[string]string{"AUTH_TOKEN_TTL": "15m"}, 0, lifetimes{15 * time.Minute, 60 * time.Minute, 7 * 24 * time.Hour}, ""},
-		{"auth, maximum age 0", "auth", map[string]string{"AUTH_SESSION_MAX_AGE": "0s"}, 0, lifetimes{}, "AUTH_SESSION_MAX_AGE"},
-		{"gateway, idle -1 min", "gateway", nil, -time.Minute, lifetimes{}, "IdleTimeout"},
+		{"auth, none", "auth", auth.Lifetimes{}, nil, 0, lifetimes{30 * time.Minute, 60 * time.Minute, 7 * 24 * time.Hour}, ""},
+		{"auth, token 15 min", "auth", auth.Lifetimes{TokenTTL: 15 * time.Minute}, nil, 0, lifetimes{15 * time.Minute, 60 * time.Minute, 7 * 24 * time.Hour}, ""},
+		{"auth, maximum age 0", "auth", auth.Lifetimes{}, map[string]string{"AUTH_SESSION_MAX_AGE": "0s"}, 0, lifetimes{}, "AUTH_SESSION_MAX_AGE"},
+		{"gateway, idle -1 min", "gateway", auth.Lifetimes{}, nil, -time.Minute, lifetimes{}, "IdleTimeout"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -163,9 +164,9 @@ func TestTC012_021_LifetimesDefaultsAndInvalidValues(t *testing.T) {
 			var got lifetimes
 			var err error
 			if tc.component == "auth" {
-				var cfg auth.Config
-				cfg, err = auth.LoadConfig(func(k string) string { return env[k] })
-				got = lifetimes{cfg.TokenTTL, cfg.IdleTimeout, cfg.SessionMaxAge}
+				var l auth.Lifetimes
+				l, err = auth.Options{Lifetimes: tc.code}.SessionLifetimes(func(k string) string { return env[k] })
+				got = lifetimes{l.TokenTTL, l.IdleTimeout, l.SessionMaxAge}
 			} else {
 				err = gw.Validate()
 			}

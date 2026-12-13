@@ -43,9 +43,11 @@ Jeder Punkt hat eine Vorgabe; ein Fehler in der Angabe hält die Komponente beim
   Passwort, Anlegen, Zurücksetzen, erster Admin). Verletzt ein Passwort beide, gewinnt der Grund der Passwortregeln.
   Ein Grund außerhalb der Form wird als `password_rule` gemeldet. Erster Admin mit verletztem Passwort: kein Start.
 
-### Laufzeiten (`AUTH_TOKEN_TTL`, `AUTH_IDLE_TIMEOUT`, `AUTH_SESSION_MAX_AGE`)
-- **Vorgabe:** 30 Minuten, 60 Minuten, 7 Tage. Ein nicht positiver Wert hält Gateway bzw. Auth-Service an; die Meldung
-  nennt die Einstellung.
+### Laufzeiten (`auth.Options.Lifetimes`; Umgebung `AUTH_TOKEN_TTL`, `AUTH_IDLE_TIMEOUT`, `AUTH_SESSION_MAX_AGE`)
+- **Vorgabe:** 30 Minuten, 60 Minuten, 7 Tage. Im Code gesetzt (`Lifetimes{TokenTTL, IdleTimeout, SessionMaxAge}`) gilt
+  der Wert des Codes; ein Feld mit 0 nimmt die Umgebung, ohne sie die Vorgabe. Das Gateway liest `IdleTimeout` aus
+  seiner Konfiguration.
+- Ein nicht positiver Wert hält Gateway bzw. Auth-Service an; die Meldung nennt die Einstellung.
 
 ### Eigene Claims (`auth.Options.Claims`)
 - **Vorgabe:** keine; das Token enthält nur `sub`, `sid`, `name`, `role`, `iss`, `iat`, `exp`.

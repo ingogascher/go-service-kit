@@ -11,36 +11,30 @@ import (
 	"github.com/ingogascher/go-service-kit/auth/internal/shared/tokens"
 )
 
-// Config is the configuration of the service from the environment (LoadConfig): token lifetime (AUTH_TOKEN_TTL,
-// default 30m), idle timeout (AUTH_IDLE_TIMEOUT, 60m) and maximum session age (AUTH_SESSION_MAX_AGE, 168h), each
-// positive, and the settings of the README.
-type Config struct {
+// config is the configuration of the service from the environment (loadConfig), the settings of the README; the
+// lifetimes come from Options.SessionLifetimes.
+type config struct {
 	databaseURL     string
 	projectURL      *url.URL
 	current         tokens.Key
 	previous        *tokens.Key
 	issuer          string
-	TokenTTL        time.Duration
-	IdleTimeout     time.Duration
-	SessionMaxAge   time.Duration
 	adminName       string
 	adminPassword   string
 	trustedProxies  []string
 	failuresPerName int
 	failuresPerAddr int
 	failureWindow   time.Duration
+	lifetimes       Lifetimes
 	maxConcurrent   int
 }
 
-// LoadConfig reads the configuration; every problem is named with its variable, all at once.
-func LoadConfig(getenv func(string) string) (Config, error) {
+// loadConfig reads the configuration; every problem is named with its variable, all at once.
+func loadConfig(getenv func(string) string) (config, error) {
 	r := reader{getenv: getenv}
-	c := Config{
+	c := config{
 		databaseURL:     r.required("DATABASE_URL"),
 		issuer:          r.text("AUTH_TOKEN_ISSUER", "auth-service"),
-		TokenTTL:        r.duration("AUTH_TOKEN_TTL", 30*time.Minute),
-		IdleTimeout:     r.duration("AUTH_IDLE_TIMEOUT", 60*time.Minute),
-		SessionMaxAge:   r.duration("AUTH_SESSION_MAX_AGE", 7*24*time.Hour),
 		adminName:       getenv("AUTH_INITIAL_ADMIN_NAME"),
 		adminPassword:   getenv("AUTH_INITIAL_ADMIN_PASSWORD"),
 		failuresPerName: r.number("AUTH_LOGIN_MAX_FAILURES_PER_NAME", 5),

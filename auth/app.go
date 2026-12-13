@@ -58,9 +58,11 @@ func New(ctx context.Context, getenv func(string) string, logger *slog.Logger, o
 	if err := opts.Validate(); err != nil {
 		return nil, err
 	}
-	cfg, err := LoadConfig(getenv)
+	cfg, err := loadConfig(getenv)
+	lifetimes, lifeErr := opts.SessionLifetimes(getenv)
+	cfg.lifetimes = lifetimes
 	mq, mqErr := messaging.ConfigFromEnv(getenv, logger)
-	if err := errors.Join(err, mqErr); err != nil {
+	if err := errors.Join(err, lifeErr, mqErr); err != nil {
 		return nil, err
 	}
 	hasher := opts.Hasher
@@ -100,7 +102,7 @@ func New(ctx context.Context, getenv func(string) string, logger *slog.Logger, o
 }
 
 // createFirstAdmin creates the admin of the project environment if there is no user.
-func createFirstAdmin(ctx context.Context, cfg Config, store *users.Store, hasher passwords.Hasher, rule passwords.Rule,
+func createFirstAdmin(ctx context.Context, cfg config, store *users.Store, hasher passwords.Hasher, rule passwords.Rule,
 	logger *slog.Logger) error {
 	n, err := store.Count(ctx)
 	if err != nil || n > 0 {
@@ -149,7 +151,7 @@ type ownKeys map[string]ed25519.PublicKey
 func (k ownKeys) FetchKeys(context.Context) (map[string]ed25519.PublicKey, error) { return k, nil }
 
 // routes is the handler of the service and the route table it registers.
-func routes(cfg Config, opts Options, store *users.Store, hasher passwords.Hasher, dummy string, logger *slog.Logger) (http.Handler, []tokencheck.Route, error) {
+func routes(cfg config, opts Options, store *users.Store, hasher passwords.Hasher, dummy string, logger *slog.Logger) (http.Handler, []tokencheck.Route, error) {
 	set := opts.RoleSet()
 	claims := opts.claimSource(store.Pool())
 	keys := ownKeys{cfg.current.ID: cfg.current.Public()}
@@ -158,8 +160,8 @@ func routes(cfg Config, opts Options, store *users.Store, hasher passwords.Hashe
 	}
 	verifier := tokencheck.NewVerifier(keys, tokencheck.Config{Issuer: cfg.issuer, Roles: set})
 	_ = verifier.LoadKeys(context.Background()) // in memory, cannot fail
-	issuer := tokens.NewIssuer(cfg.current, cfg.issuer, cfg.TokenTTL, time.Now)
-	cookies := tokencheck.Cookies{Secure: cfg.projectURL.Scheme == "https", IdleTimeout: cfg.IdleTimeout, Now: time.Now}
+	issuer := tokens.NewIssuer(cfg.current, cfg.issuer, cfg.lifetimes.TokenTTL, time.Now)
+	cookies := tokencheck.Cookies{Secure: cfg.projectURL.Scheme == "https", IdleTimeout: cfg.lifetimes.IdleTimeout, Now: time.Now}
 	clients := clientaddr.Resolver{TrustedProxies: cfg.trustedProxies}
 	brake := throttle.New(throttle.Limits{PerName: cfg.failuresPerName, PerAddress: cfg.failuresPerAddr, Window: cfg.failureWindow}, time.Now)
 	manage := &usermanagement.Handlers{Users: store, Hasher: hasher, Logger: logger, Roles: set, Rule: opts.PasswordRule}
@@ -169,7 +171,7 @@ func routes(cfg Config, opts Options, store *users.Store, hasher passwords.Hashe
 	}
 	renew := &refresh.Handler{
 		Service: refresh.NewService(refresh.PostgresStore{Pool: store.Pool()}, verifier, issuer,
-			refresh.Rules{MaxAge: cfg.SessionMaxAge, IdleTimeout: cfg.IdleTimeout}, time.Now).WithClaims(claims),
+			refresh.Rules{MaxAge: cfg.lifetimes.SessionMaxAge, IdleTimeout: cfg.lifetimes.IdleTimeout}, time.Now).WithClaims(claims),
 		Cookies: cookies, Logger: logger,
 	}
 	signOut := &logout.Handler{Users: store, Verifier: verifier, Cookies: cookies, Logger: logger}
