@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
+	"strings"
 )
 
 // Write writes v as JSON with the status.
@@ -45,9 +47,48 @@ func Decode(r *http.Request, maxBytes int64, v any) error {
 	return nil
 }
 
-// NewServeMux is the router of a service: GET /healthz answers {"status": "ok"}, every path without a route
-// {"error": "not_found"} (404). The service adds its routes.
-func NewServeMux() *http.ServeMux {
+// ServeMux is the router of a service: an http.ServeMux that answers an unnormalized path — an empty segment (//), a
+// segment . or .. (also percent-encoded), or a path a route only knows with a trailing slash — with {"error":
+// "not_found"} (404) instead of a redirect with an HTML body, and runs no route for it. The service adds its routes
+// with Handle and HandleFunc of the embedded http.ServeMux.
+type ServeMux struct {
+	*http.ServeMux
+}
+
+// redirectType is the type of the handler http.ServeMux returns for a path it would redirect.
+var redirectType = reflect.TypeOf(http.RedirectHandler("/", http.StatusTemporaryRedirect))
+
+// ServeHTTP answers an unnormalized path with 404 and passes every other request to the routes.
+func (m *ServeMux) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if unnormalized(r.URL.Path) || m.redirects(r) {
+		Error(w, http.StatusNotFound, "not_found")
+		return
+	}
+	m.ServeMux.ServeHTTP(w, r)
+}
+
+// redirects tells whether http.ServeMux would redirect the request: its path names a route only with a trailing
+// slash. A route of the service is never a redirect handler of its own (the router serves JSON).
+func (m *ServeMux) redirects(r *http.Request) bool {
+	h, _ := m.Handler(r)
+	return reflect.TypeOf(h) == redirectType
+}
+
+// unnormalized tells whether the (decoded) path has an empty segment or a segment . or ..; a trailing slash is no
+// empty segment.
+func unnormalized(path string) bool {
+	segments := strings.Split(strings.TrimPrefix(path, "/"), "/")
+	for i, s := range segments {
+		if s == "." || s == ".." || s == "" && i < len(segments)-1 {
+			return true
+		}
+	}
+	return false
+}
+
+// NewServeMux is the router of a service: GET /healthz answers {"status": "ok"}, every path without a route and every
+// unnormalized path {"error": "not_found"} (404). The service adds its routes.
+func NewServeMux() *ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		Write(w, http.StatusOK, map[string]string{"status": "ok"})
@@ -55,5 +96,5 @@ func NewServeMux() *http.ServeMux {
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		Error(w, http.StatusNotFound, "not_found")
 	})
-	return mux
+	return &ServeMux{ServeMux: mux}
 }

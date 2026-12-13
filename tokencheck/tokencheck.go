@@ -301,10 +301,15 @@ type Route struct {
 	Handler http.Handler
 }
 
+// Router is where Register adds the routes: the router of the module (jsonhttp.NewServeMux) or an http.ServeMux.
+type Router interface {
+	Handle(pattern string, handler http.Handler)
+}
+
 // Register registers the routes on mux, each with roles behind RequireRoles(v, roles...), a public one without. A role
 // set of the verifier that is not valid (CheckRoles) or a route table that is open or contradictory is an error naming
 // the role or the route: the service does not start.
-func Register(mux *http.ServeMux, v *Verifier, routes []Route) error {
+func Register(mux Router, v *Verifier, routes []Route) error {
 	if err := CheckRoles(v.cfg.Roles); err != nil {
 		return err
 	}
