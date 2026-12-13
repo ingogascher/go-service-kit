@@ -33,6 +33,9 @@ var (
 	ErrInvalidName = errors.New("invalid_name: a user name has 1 to 64 characters from a-z, A-Z, 0-9 and . _ - @ +")
 )
 
+// nameIndex is the unique index on lower(name) (migration 0001).
+const nameIndex = "users_name_key"
+
 // Store is the database of users and sessions. Every change of a user (create, role, deactivate, reactivate) stores
 // ChangedEvent in its transaction.
 type Store struct {
@@ -128,8 +131,7 @@ func (s *Store) Create(ctx context.Context, name string, role tokencheck.Role, h
 		}
 		return s.recordChange(ctx, tx, u, ChangeCreated)
 	})
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+	if nameTaken(err) {
 		return User{}, ErrNameTaken
 	}
 	if err != nil {
@@ -137,6 +139,15 @@ func (s *Store) Create(ctx context.Context, name string, role tokencheck.Role, h
 	}
 	s.sent()
 	return u, nil
+}
+
+// nameTaken reports whether err is the unique violation of the user name; an error of the project's hook never is.
+func nameTaken(err error) bool {
+	if errors.Is(err, ErrHook) {
+		return false
+	}
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == nameIndex
 }
 
 // change runs f on the locked target user within a transaction; f gets the number of other active admins.
