@@ -18,10 +18,24 @@ type projectRoles struct {
 // it is the predefined set; a readable Roles value is that set. Not read: no such literal or more than one, a Roles
 // value the overview cannot evaluate, or an assignment to a field Roles (the literal would not be the whole story).
 func projectRoleSet(fsys fs.FS, command string) *projectRoles {
+	found := findOptionsLiterals(fsys, command)
+	if len(found.literals) != 1 || found.assigned {
+		return &projectRoles{}
+	}
+	return rolesOfOptions(found.literals[0], found.locals[0])
+}
+
+// optionsLiterals are the auth.Options literals under a command, with the names readable in their declaration, and
+// whether a field Roles is assigned anywhere.
+type optionsLiterals struct {
+	literals []*ast.CompositeLit
+	locals   []map[string]ast.Expr
+	assigned bool
+}
+
+func findOptionsLiterals(fsys fs.FS, command string) optionsLiterals {
+	var out optionsLiterals
 	pkgs, _ := readPackages(fsys, "cmd/"+command)
-	var literals []*ast.CompositeLit
-	var locals []map[string]ast.Expr
-	assigned := false
 	for _, dir := range sortedKeys(pkgs) {
 		globals := packageDefinitions(pkgs[dir])
 		for _, f := range pkgs[dir].files {
@@ -31,25 +45,33 @@ func projectRoleSet(fsys fs.FS, command string) *projectRoles {
 					switch v := n.(type) {
 					case *ast.CompositeLit:
 						if isAuthOptions(v.Type, imports) {
-							literals = append(literals, v)
-							locals = append(locals, readable(declDefinitions(decl), globals))
+							out.literals = append(out.literals, v)
+							out.locals = append(out.locals, readable(declDefinitions(decl), globals))
 						}
 					case *ast.AssignStmt:
-						for _, lhs := range v.Lhs {
-							if sel, ok := lhs.(*ast.SelectorExpr); ok && sel.Sel.Name == "Roles" {
-								assigned = true
-							}
-						}
+						out.assigned = out.assigned || assignsRoles(v)
 					}
 					return true
 				})
 			}
 		}
 	}
-	if len(literals) != 1 || assigned {
-		return &projectRoles{}
+	return out
+}
+
+// assignsRoles: the statement assigns to a field Roles.
+func assignsRoles(s *ast.AssignStmt) bool {
+	for _, lhs := range s.Lhs {
+		if sel, ok := lhs.(*ast.SelectorExpr); ok && sel.Sel.Name == "Roles" {
+			return true
+		}
 	}
-	for _, elt := range literals[0].Elts {
+	return false
+}
+
+// rolesOfOptions is the role set of one auth.Options literal.
+func rolesOfOptions(lit *ast.CompositeLit, locals map[string]ast.Expr) *projectRoles {
+	for _, elt := range lit.Elts {
 		kv, ok := elt.(*ast.KeyValueExpr)
 		if !ok {
 			continue
@@ -57,7 +79,7 @@ func projectRoleSet(fsys fs.FS, command string) *projectRoles {
 		if key, ok := kv.Key.(*ast.Ident); !ok || key.Name != "Roles" {
 			continue
 		}
-		roles, read := rolesOf(kv.Value, locals[0], nil, 0)
+		roles, read := rolesOf(kv.Value, locals, nil, 0)
 		if read && len(roles) == 0 { // no roles (nil or empty) is the predefined set, as in auth.Options.RoleSet
 			roles = tokencheck.AllRoles
 		}
