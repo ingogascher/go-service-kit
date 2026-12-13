@@ -11,6 +11,7 @@ import (
 	"github.com/ingogascher/go-service-kit/contracttest"
 	"github.com/ingogascher/go-service-kit/tokencheck/tokentest"
 
+	"github.com/ingogascher/go-service-kit/auth/events"
 	"github.com/ingogascher/go-service-kit/auth/tests/support"
 )
 
@@ -81,7 +82,7 @@ func brokerAway() []support.Option {
 
 // TC-024 — the user events of the auth service, against the schema (S-024, S-023, S-008).
 func TestTC008_024_UserEventsFollowTheSchema(t *testing.T) {
-	schema := contracttest.LoadEvent(t, userChanged)
+	schema := contracttest.LoadEventFS(t, events.Files, userChanged)
 	type want struct {
 		user           string // name of the user the event is about ("" no event)
 		role, status   string

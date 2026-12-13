@@ -1,6 +1,8 @@
 package contracttest
 
 import (
+	"bytes"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -14,21 +16,39 @@ import (
 // examples and counterexamples.
 type EventSchema struct {
 	name   string
-	dir    string
+	files  fs.FS
 	schema *jsonschema.Schema
 }
 
-// LoadEvent loads the schema of the event.
+// LoadEvent loads the schema of the event from the contract repository.
 func LoadEvent(t testing.TB, name string) *EventSchema {
 	t.Helper()
-	dir := filepath.Join(SchemasDir(t), "schemas", "events")
-	c := jsonschema.NewCompiler()
-	c.AssertFormat()
-	schema, err := c.Compile(filepath.Join(dir, name+".schema.json"))
+	return LoadEventFS(t, os.DirFS(filepath.Join(SchemasDir(t), "schemas", "events")), name)
+}
+
+// LoadEventFS loads the schema of the event from the files of fsys (schema, examples and counterexamples at the root,
+// e.g. the embedded events of a module).
+func LoadEventFS(t testing.TB, fsys fs.FS, name string) *EventSchema {
+	t.Helper()
+	file := name + ".schema.json"
+	raw, err := fs.ReadFile(fsys, file)
 	if err != nil {
 		t.Fatalf("event contract %s: %v", name, err)
 	}
-	return &EventSchema{name: name, dir: dir, schema: schema}
+	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatalf("event contract %s: %v", name, err)
+	}
+	c := jsonschema.NewCompiler()
+	c.AssertFormat()
+	if err := c.AddResource(file, doc); err != nil {
+		t.Fatalf("event contract %s: %v", name, err)
+	}
+	schema, err := c.Compile(file)
+	if err != nil {
+		t.Fatalf("event contract %s: %v", name, err)
+	}
+	return &EventSchema{name: name, files: fsys, schema: schema}
 }
 
 // Valid tells whether the body follows the schema; the error says why not.
@@ -43,33 +63,33 @@ func (e *EventSchema) Valid(body []byte) error {
 // Examples are the examples of the event by file name (<name>.example*.json).
 func (e *EventSchema) Examples(t testing.TB) map[string][]byte {
 	t.Helper()
-	return e.files(t, e.name+".example*.json")
+	return e.read(t, e.name+".example*.json")
 }
 
 // Counterexamples are the counterexamples of the event by reason (<name>.counterexample-<reason>.json).
 func (e *EventSchema) Counterexamples(t testing.TB) map[string][]byte {
 	t.Helper()
 	out := map[string][]byte{}
-	for file, body := range e.files(t, e.name+".counterexample-*.json") {
+	for file, body := range e.read(t, e.name+".counterexample-*.json") {
 		out[strings.TrimSuffix(strings.TrimPrefix(file, e.name+".counterexample-"), ".json")] = body
 	}
 	return out
 }
 
-func (e *EventSchema) files(t testing.TB, pattern string) map[string][]byte {
+func (e *EventSchema) read(t testing.TB, pattern string) map[string][]byte {
 	t.Helper()
-	paths, err := filepath.Glob(filepath.Join(e.dir, pattern))
+	names, err := fs.Glob(e.files, pattern)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sort.Strings(paths)
+	sort.Strings(names)
 	out := map[string][]byte{}
-	for _, p := range paths {
-		body, err := os.ReadFile(p) //nolint:gosec // G304: a file of the contract repository
+	for _, n := range names {
+		body, err := fs.ReadFile(e.files, n)
 		if err != nil {
 			t.Fatal(err)
 		}
-		out[filepath.Base(p)] = body
+		out[n] = body
 	}
 	return out
 }

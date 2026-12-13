@@ -36,10 +36,14 @@ var (
 type Store struct {
 	pool   *pgxpool.Pool
 	outbox Outbox
+	hook   Hook
 }
 
-// NewStore returns the store on the pool; every change of a user stores its event in the outbox (S-024).
-func NewStore(pool *pgxpool.Pool, outbox Outbox) *Store { return &Store{pool: pool, outbox: outbox} }
+// NewStore returns the store on the pool; every change of a user stores its event in the outbox (S-024) after the hook
+// of the project (nil: none).
+func NewStore(pool *pgxpool.Pool, outbox Outbox, hook Hook) *Store {
+	return &Store{pool: pool, outbox: outbox, hook: hook}
+}
 
 // CheckName checks the rule for user names (1 to 64 characters from a-z, A-Z, 0-9 and . _ - @ +); a violation is
 // ErrInvalidName.

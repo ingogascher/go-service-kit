@@ -10,15 +10,22 @@ import (
 )
 
 // LoadConfig reads the configuration from the environment. PROJECT_URL is required; without it the gateway does not
-// start and the error names the variable.
-func LoadConfig(getenv func(string) string) (Config, error) {
+// start and the error names the variable. Each upstream (and always the auth service) has its address in
+// <NAME>_URL (name in upper case, "-" as "_"; e.g. AUTH_SERVICE_URL), default http://<name>:8080.
+func LoadConfig(getenv func(string) string, upstreams ...string) (Config, error) {
 	var errs []error
 	project, err := projectURL(getenv("PROJECT_URL"))
 	if err != nil {
 		errs = append(errs, err)
 	}
 	cfg := Config{ProjectURL: project, Upstreams: map[string]*url.URL{}, Issuer: orDefault(getenv("AUTH_TOKEN_ISSUER"), "auth-service")}
-	for name, variable := range map[string]string{UpstreamAuth: "AUTH_SERVICE_URL", UpstreamExample: "BEISPIEL_SERVICE_URL"} {
+	seen := map[string]bool{}
+	for _, name := range append([]string{UpstreamAuth}, upstreams...) {
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		variable := UpstreamVariable(name)
 		raw := orDefault(getenv(variable), "http://"+name+":8080")
 		u, err := url.Parse(raw)
 		if err != nil || u.Scheme == "" || u.Host == "" {
@@ -75,4 +82,10 @@ func duration(getenv func(string) string, variable string, def time.Duration) (t
 		return def, fmt.Errorf("%s: not a positive duration (e.g. 60m): %q", variable, raw)
 	}
 	return d, nil
+}
+
+// UpstreamVariable is the environment variable with the address of an upstream service: AUTH_SERVICE_URL for
+// auth-service.
+func UpstreamVariable(name string) string {
+	return strings.ToUpper(strings.ReplaceAll(name, "-", "_")) + "_URL"
 }

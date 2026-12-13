@@ -1,5 +1,5 @@
-// Package support builds the gateway for tests with a fake auth service and a fake example service in the same
-// process. The fake auth service answers like the contract (checked by tests/contract) and counts what reaches it;
+// Package support builds the gateway for tests with a fake auth service and a fake service in the same
+// process (a route table like a project's, Routes). The fake auth service answers like the contract (checked by tests/contract) and counts what reaches it;
 // the fake service keeps every request with its token.
 package support
 
@@ -22,6 +22,30 @@ import (
 
 	"github.com/ingogascher/go-service-kit/gateway"
 )
+
+// UpstreamService is the service behind the gateway in the tests (ServiceFake).
+const UpstreamService = "service-a"
+
+// Routes is the route table of the tests: the routes of the auth service as in its contract, and every method on the
+// subtree of the service.
+var Routes = []gateway.Route{
+	{Method: http.MethodPost, Path: "/auth/login", Upstream: gateway.UpstreamAuth, Public: true},
+	{Method: http.MethodPost, Path: "/auth/refresh", Upstream: gateway.UpstreamAuth, Public: true},
+	{Method: http.MethodPost, Path: "/auth/logout", Upstream: gateway.UpstreamAuth, Public: true},
+	{Method: http.MethodGet, Path: "/auth/me", Upstream: gateway.UpstreamAuth},
+	{Method: http.MethodPost, Path: "/auth/password", Upstream: gateway.UpstreamAuth},
+	{Method: http.MethodGet, Path: "/auth/users", Upstream: gateway.UpstreamAuth},
+	{Method: http.MethodPost, Path: "/auth/users", Upstream: gateway.UpstreamAuth},
+	{Method: http.MethodPost, Path: "/auth/users/{id}/role", Upstream: gateway.UpstreamAuth},
+	{Method: http.MethodPost, Path: "/auth/users/{id}/deactivate", Upstream: gateway.UpstreamAuth},
+	{Method: http.MethodPost, Path: "/auth/users/{id}/reactivate", Upstream: gateway.UpstreamAuth},
+	{Method: http.MethodPost, Path: "/auth/users/{id}/password", Upstream: gateway.UpstreamAuth},
+	{Method: http.MethodGet, Path: "/service-a/", Upstream: UpstreamService},
+	{Method: http.MethodPost, Path: "/service-a/", Upstream: UpstreamService},
+	{Method: http.MethodPut, Path: "/service-a/", Upstream: UpstreamService},
+	{Method: http.MethodPatch, Path: "/service-a/", Upstream: UpstreamService},
+	{Method: http.MethodDelete, Path: "/service-a/", Upstream: UpstreamService},
+}
 
 // ProjectURL is the default project address of the tests.
 const ProjectURL = "http://localhost:8080"
@@ -123,7 +147,7 @@ func (a *AuthFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// ServiceFake stands in for the example service.
+// ServiceFake stands in for a service behind the gateway.
 type ServiceFake struct {
 	recorder
 	Server *httptest.Server
@@ -152,7 +176,11 @@ type Option func(*options)
 type options struct {
 	configure []func(*gateway.Config)
 	noKeys    bool
+	routes    []gateway.Route
 }
+
+// WithRoutes builds the gateway with another route table (upstreams: the fakes).
+func WithRoutes(routes ...gateway.Route) Option { return func(o *options) { o.routes = routes } }
 
 // WithConfig changes the configuration.
 func WithConfig(f func(*gateway.Config)) Option {
@@ -187,8 +215,8 @@ func NewGateway(t *testing.T, opts ...Option) *Setup {
 	s.Config = gateway.Config{
 		ProjectURL: mustURL(t, ProjectURL),
 		Upstreams: map[string]*url.URL{
-			gateway.UpstreamAuth:    mustURL(t, s.Auth.Server.URL),
-			gateway.UpstreamExample: mustURL(t, s.Service.Server.URL),
+			gateway.UpstreamAuth: mustURL(t, s.Auth.Server.URL),
+			UpstreamService:      mustURL(t, s.Service.Server.URL),
 		},
 		Issuer:             tokentest.Issuer,
 		IdleTimeout:        60 * time.Minute,
@@ -200,7 +228,15 @@ func NewGateway(t *testing.T, opts ...Option) *Setup {
 		f(&s.Config)
 	}
 	logger := observability.NewLogger(s.Logs, observability.Service{Name: "gateway", Version: "test", Environment: "test"})
-	s.Gateway = gateway.New(s.Config, logger)
+	routes := Routes
+	if o.routes != nil {
+		routes = o.routes
+	}
+	gw, err := gateway.New(s.Config, routes, logger)
+	if err != nil {
+		t.Fatalf("given: gateway not built: %v", err)
+	}
+	s.Gateway = gw
 	if !o.noKeys {
 		if err := s.Gateway.LoadKeys(t.Context()); err != nil {
 			t.Fatalf("given: keys not loaded: %v", err)

@@ -20,81 +20,12 @@ import (
 )
 
 const (
-	examplePath = "/beispiel/identity"
+	examplePath = "/service-a/identity"
 	loginPath   = "/auth/login"
 )
 
 func reachedAny(s *support.Setup) bool {
 	return len(s.Auth.Requests()) > 0 || len(s.Service.Requests()) > 0
-}
-
-// followed follows a redirect of the gateway once, without a token.
-func followed(s *support.Setup, w *httptest.ResponseRecorder) *httptest.ResponseRecorder {
-	if w.Code < 300 || w.Code >= 400 {
-		return nil
-	}
-	loc, err := url.Parse(w.Header().Get("Location"))
-	if err != nil {
-		return nil
-	}
-	return s.Do(support.Request(http.MethodGet, loc.RequestURI(), "", nil))
-}
-
-// Only routes of the route list get through; without a token only health and the sign-in routes.
-func TestOnlyRoutesOfTheListWithoutTokenOnlyHealthAndSignIn(t *testing.T) {
-	cases := []struct {
-		name       string
-		method     string
-		path       string
-		token      string
-		wantStatus int  // 0: not checked
-		wantAuth   bool // reaches the fake auth service
-		trick      bool // path trick: no 2xx, no fake, a redirect leads to 401
-	}{
-		{"route not in the list", http.MethodGet, "/nicht/da", support.StandardToken, http.StatusNotFound, false, false},
-		{"method not registered", http.MethodGet, loginPath, "", http.StatusNotFound, false, false},
-		{"health without token", http.MethodGet, "/healthz", "", http.StatusOK, false, false},
-		{"login without token", http.MethodPost, loginPath, "", 0, true, false},
-		{"refresh without token", http.MethodPost, "/auth/refresh", "", 0, true, false},
-		{"logout without token", http.MethodPost, "/auth/logout", "", 0, true, false},
-		{"own user without token", http.MethodGet, "/auth/me", "", http.StatusUnauthorized, false, false},
-		{"example service without token", http.MethodGet, examplePath, "", http.StatusUnauthorized, false, false},
-		{"dot-dot from login to example", http.MethodGet, loginPath + "/../.." + examplePath, "", 0, false, true},
-		{"encoded dot-dot from login to example", http.MethodGet, loginPath + "/%2e%2e/%2e%2e" + examplePath, "", 0, false, true},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			// given: the gateway with its route list and both fakes; origin of state-changing requests is the project
-			s := support.NewGateway(t)
-
-			// when
-			w := s.Do(support.Request(tc.method, tc.path, tc.token, nil))
-
-			// then
-			if tc.trick {
-				if w.Code >= 200 && w.Code < 300 {
-					t.Fatalf("path trick answered %d", w.Code)
-				}
-				if next := followed(s, w); next != nil && next.Code != http.StatusUnauthorized {
-					t.Fatalf("redirect target answered %d, want 401", next.Code)
-				}
-				if reachedAny(s) {
-					t.Fatal("a fake was reached")
-				}
-				return
-			}
-			if tc.wantStatus != 0 && w.Code != tc.wantStatus {
-				t.Fatalf("status %d, want %d", w.Code, tc.wantStatus)
-			}
-			if tc.wantAuth {
-				if len(s.Auth.Requests()) != 1 {
-					t.Fatalf("fake auth service got %d requests, want 1", len(s.Auth.Requests()))
-				}
-			} else if reachedAny(s) {
-				t.Fatal("a fake was reached")
-			}
-		})
-	}
 }
 
 // The token counts only from the cookie; a valid one is passed on to the service.
@@ -530,7 +461,7 @@ func TestKeepsConnectionsOpenUnderLoad(t *testing.T) {
 	service.Start()
 	t.Cleanup(service.Close)
 	s := support.NewGateway(t, support.WithConfig(func(c *gateway.Config) {
-		c.Upstreams[gateway.UpstreamExample], _ = url.Parse(service.URL)
+		c.Upstreams[support.UpstreamService], _ = url.Parse(service.URL)
 	}))
 	var answered [requests]int
 

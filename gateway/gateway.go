@@ -18,11 +18,9 @@ import (
 	"github.com/ingogascher/go-service-kit/tokencheck"
 )
 
-// Names of the upstream services in the route list and the configuration.
-const (
-	UpstreamAuth    = "auth-service"
-	UpstreamExample = "beispiel-service"
-)
+// UpstreamAuth is the name of the auth service in the route table and the configuration: the gateway fetches its
+// public keys and renews tokens there.
+const UpstreamAuth = "auth-service"
 
 // Config of the gateway.
 type Config struct {
@@ -32,6 +30,8 @@ type Config struct {
 	Upstreams map[string]*url.URL
 	// Issuer of the tokens.
 	Issuer string
+	// Roles is the role set of the project (nil: admin, user, guest); a token of another role is invalid.
+	Roles []tokencheck.Role
 	// IdleTimeout: an expired token is renewed if it expired at most this long ago.
 	IdleTimeout time.Duration
 	// MaxBodyBytes is the largest accepted request body.
@@ -53,10 +53,15 @@ type Gateway struct {
 	clients  clientaddr.Resolver
 	cookies  tokencheck.Cookies
 	proxies  map[string]*httputil.ReverseProxy
+	routes   []Route
 }
 
-// New builds the gateway; it fetches no key yet (LoadKeys).
-func New(cfg Config, logger *slog.Logger) *Gateway {
+// New builds the gateway with its route table; it fetches no key yet (LoadKeys). A configuration or route table that
+// is invalid, contradictory or incomplete is an error naming the setting or the route: the gateway does not start.
+func New(cfg Config, routes []Route, logger *slog.Logger) (*Gateway, error) {
+	if err := check(cfg, routes); err != nil {
+		return nil, err
+	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
@@ -65,22 +70,23 @@ func New(cfg Config, logger *slog.Logger) *Gateway {
 	g := &Gateway{
 		cfg:      cfg,
 		logger:   logger,
-		verifier: tokencheck.NewVerifier(jwks, tokencheck.Config{Issuer: cfg.Issuer, RefreshInterval: cfg.KeyRefreshInterval, Now: cfg.Now}),
+		verifier: tokencheck.NewVerifier(jwks, tokencheck.Config{Issuer: cfg.Issuer, Roles: cfg.Roles, RefreshInterval: cfg.KeyRefreshInterval, Now: cfg.Now}),
 		client:   client,
 		clients:  clientaddr.Resolver{TrustedProxies: cfg.TrustedProxies},
 		cookies:  tokencheck.Cookies{Secure: cfg.ProjectURL.Scheme == "https", IdleTimeout: cfg.IdleTimeout, Now: cfg.Now},
 		proxies:  map[string]*httputil.ReverseProxy{},
+		routes:   routes,
 	}
 	for name, target := range cfg.Upstreams {
 		g.proxies[name] = g.reverseProxy(target)
 	}
-	return g
+	return g, nil
 }
 
 // Handler is the HTTP handler of the gateway.
 func (g *Gateway) Handler() http.Handler {
 	mux := jsonhttp.NewServeMux()
-	for _, route := range Routes {
+	for _, route := range g.routes {
 		mux.Handle(route.Method+" "+route.Path, g.routeHandler(route))
 	}
 	return observability.Middleware(g.logger, mux)

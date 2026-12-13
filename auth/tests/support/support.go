@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -103,7 +104,25 @@ func standardHashes(t *testing.T) map[string]string {
 // SeedStandardUsers inserts admin, anna, gast and bernd (deactivated).
 func SeedStandardUsers(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
+	SeedUsers(t, pool, tokentest.StandardUsers)
+}
+
+// StandardUsersOf are the standard users whose role is in the role set (a start with another role set than the
+// default leaves out the others, e.g. gast without guest).
+func StandardUsersOf(roles []tokencheck.Role) []tokentest.User {
+	var out []tokentest.User
 	for _, u := range tokentest.StandardUsers {
+		if slices.Contains(roles, tokencheck.Role(u.Role)) {
+			out = append(out, u)
+		}
+	}
+	return out
+}
+
+// SeedUsers inserts the users.
+func SeedUsers(t *testing.T, pool *pgxpool.Pool, us []tokentest.User) {
+	t.Helper()
+	for _, u := range us {
 		if _, err := pool.Exec(context.Background(),
 			"INSERT INTO users (id, name, role, active, password_hash) VALUES ($1, $2, $3, $4, $5)",
 			u.ID, u.Name, u.Role, u.Active, standardHashes(t)[u.ID]); err != nil {
@@ -165,6 +184,9 @@ func WithoutUsers() Option { return func(o *startOptions) { o.noUsers = true } }
 // OnDatabase starts on the existing database (a restart) instead of a fresh one.
 func OnDatabase(pool *pgxpool.Pool) Option { return func(o *startOptions) { o.keepDB = pool } }
 
+// WithOptions changes the extension points the service is built with (e.g. parts of TestProject).
+func WithOptions(f func(*auth.Options)) Option { return func(o *startOptions) { f(&o.appOpts) } }
+
 // WithHasher builds the service with another password hasher.
 func WithHasher(h passwords.Hasher) Option { return func(o *startOptions) { o.appOpts.Hasher = h } }
 
@@ -178,8 +200,11 @@ func Prepare(t *testing.T, opts ...Option) (map[string]string, *pgxpool.Pool, au
 	pool := o.keepDB
 	if pool == nil {
 		pool = ResetDatabase(t)
+		if o.appOpts.Migrations != nil {
+			MigrateProject(t, pool, o.appOpts.Migrations)
+		}
 		if !o.noUsers {
-			SeedStandardUsers(t, pool)
+			SeedUsers(t, pool, StandardUsersOf(o.appOpts.RoleSet()))
 			OpenSession(t, pool, tokentest.Anna.ID, tokentest.AnnaSession, time.Now().Add(-time.Hour))
 		}
 	}

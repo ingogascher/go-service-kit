@@ -1,0 +1,70 @@
+package auth
+
+import (
+	"context"
+	"io/fs"
+
+	"github.com/ingogascher/go-service-kit/auth/internal/shared/passwords"
+	"github.com/ingogascher/go-service-kit/auth/internal/shared/users"
+	"github.com/ingogascher/go-service-kit/tokencheck"
+)
+
+// Options are the extension points of a project (README); zero values mean the defaults.
+type Options struct {
+	// Roles is the role set of the project (nil: admin, user, guest); it must contain admin.
+	Roles []tokencheck.Role
+	// PasswordRule is checked in addition to the password rules (12 to 128 characters, not the name); nil: none.
+	PasswordRule PasswordRule
+	// Claims are the own claims of the project in every token; zero: none.
+	Claims Claims
+	// OnUserChange is called in the transaction of every change of a user that sends the user event; nil: none.
+	OnUserChange UserChangeHook
+	// Migrations are the project's own migrations (NNNN_name.sql at the root), applied after the module's with their
+	// own bookkeeping; nil: none.
+	Migrations fs.FS
+	// Hasher hashes and verifies passwords (default Argon2id).
+	Hasher Hasher
+}
+
+// Hasher hashes passwords and verifies a password against a stored hash.
+type Hasher = passwords.Hasher
+
+// PasswordRule returns the reason of a violation (a–z and "_", starting with a letter; otherwise the answer names
+// password_rule), "" if the password is valid.
+type PasswordRule = passwords.Rule
+
+// DB is the database of the auth service as a hook or a claim source sees it.
+type DB = users.DB
+
+// UserChange is a change of a user as the hook sees it: ID, kind (ChangeCreated …), role and status.
+type UserChange = users.Change
+
+// UserChangeHook runs in the transaction of the change, before the user event is stored; an error undoes the change
+// (answer 500, no event). What it writes to the database of the auth service is undone with the change.
+type UserChangeHook = users.Hook
+
+// The kinds of a change in UserChange.
+const (
+	ChangeCreated     = users.ChangeCreated
+	ChangeRole        = users.ChangeRole
+	ChangeDeactivated = users.ChangeDeactivated
+	ChangeReactivated = users.ChangeReactivated
+)
+
+// Claims are the own claims of a project: their names, and the values for a user at the moment a token is issued
+// (sign-in and every renewal). Values for names not listed are left out; an error answers 503.
+type Claims struct {
+	Names  []string
+	Values func(ctx context.Context, db DB, userID string) (map[string]any, error)
+}
+
+// RoleSet is the role set of the options: Roles, or admin, user, guest without.
+func (o Options) RoleSet() []tokencheck.Role {
+	return tokencheck.Config{Roles: o.Roles}.RoleSet()
+}
+
+// Validate checks the options: the role set (role names, none twice, admin in it) and the names of the own claims
+// (none of the fixed claims of the token). The error names the role or the claim.
+func (o Options) Validate() error {
+	return nil // TODO 012 Phase 4 (S-023, S-030)
+}

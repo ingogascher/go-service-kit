@@ -1,6 +1,7 @@
-// Package db opens the database of the auth service and applies its migrations: numbered SQL files in migrations/,
-// embedded in the binary, each applied once in its own transaction and recorded in schema_migrations. An applied
-// file never changes; a change is a new file.
+// Package db opens the database of the auth service and applies migrations: numbered SQL files (NNNN_name.sql), each
+// applied once in its own transaction and recorded in the bookkeeping table of its set. The module's migrations are
+// embedded in the binary; a project adds its own as a second set with its own bookkeeping. An applied file never
+// changes; a change is a new file.
 package db
 
 import (
@@ -8,9 +9,6 @@ import (
 	"embed"
 	"fmt"
 	"io/fs"
-	"sort"
-	"strconv"
-	"strings"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -20,6 +18,24 @@ var migrations embed.FS
 
 // migrationLock is the advisory lock that keeps two migration runs apart.
 const migrationLock = 7_006_001
+
+// Set is a set of migrations with its own bookkeeping table; Files holds NNNN_name.sql at its root.
+type Set struct {
+	Name  string
+	Table string
+	Files fs.FS
+}
+
+// Module is the set of the module's own migrations.
+func Module() Set {
+	files, _ := fs.Sub(migrations, "migrations")                                 // a fixed directory of the embedded files
+	return Set{Name: "go-service-kit", Table: "schema_migrations", Files: files} // TODO 012 Phase 4 (S-036)
+}
+
+// Project is the set of the project's own migrations.
+func Project(files fs.FS) Set {
+	return Set{Name: "project", Table: "schema_migrations", Files: files}
+}
 
 // Open connects to the database.
 func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
@@ -34,13 +50,13 @@ func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
 	return pool, nil
 }
 
-// Migrate applies every migration that is not applied yet, in the order of its number.
+// Migrate applies every migration of the module that is not applied yet, in the order of its number.
 func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
-	files, err := fs.Glob(migrations, "migrations/*.sql")
-	if err != nil {
-		return err
-	}
-	sort.Strings(files)
+	return Run(ctx, pool, Module())
+}
+
+// Run applies the sets in their order; a failing migration stops the run, the sets before stay applied.
+func Run(ctx context.Context, pool *pgxpool.Pool, sets ...Set) error {
 	conn, err := pool.Acquire(ctx)
 	if err != nil {
 		return fmt.Errorf("migrate: %w", err)
@@ -50,20 +66,10 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 		return fmt.Errorf("migrate: lock: %w", err)
 	}
 	defer conn.Exec(context.WithoutCancel(ctx), "SELECT pg_advisory_unlock($1)", migrationLock) //nolint:errcheck // released with the session anyway
-	if _, err := conn.Exec(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
-		version integer PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())`); err != nil {
-		return fmt.Errorf("migrate: %w", err)
-	}
-	for _, file := range files {
-		if err := apply(ctx, pool, file); err != nil {
+	for _, set := range sets {
+		if err := applySet(ctx, pool, set); err != nil {
 			return err
 		}
 	}
 	return nil
-}
-
-func version(file string) (int, error) {
-	base := strings.TrimPrefix(file, "migrations/")
-	number, _, _ := strings.Cut(base, "_")
-	return strconv.Atoi(number)
 }

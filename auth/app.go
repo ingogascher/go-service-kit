@@ -39,12 +39,6 @@ import (
 	"github.com/ingogascher/go-service-kit/auth/internal/shared/web"
 )
 
-// Options change the parts the service is built from; zero values mean the defaults.
-type Options struct {
-	// Hasher hashes and verifies passwords (default Argon2id).
-	Hasher passwords.Hasher
-}
-
 // App is the started service.
 type App struct {
 	pool    *pgxpool.Pool
@@ -60,7 +54,7 @@ type App struct {
 // and creates the first admin if there is no user yet. Missing or invalid settings are an error naming the variable
 // or the violated rule: the service does not start.
 func New(ctx context.Context, getenv func(string) string, logger *slog.Logger, opts Options) (*App, error) {
-	cfg, err := loadConfig(getenv)
+	cfg, err := LoadConfig(getenv)
 	mq, mqErr := messaging.ConfigFromEnv(getenv, logger)
 	if err := errors.Join(err, mqErr); err != nil {
 		return nil, err
@@ -79,7 +73,7 @@ func New(ctx context.Context, getenv func(string) string, logger *slog.Logger, o
 	runCtx, stop := context.WithCancel(context.WithoutCancel(ctx))
 	a := &App{pool: pool, events: events, stop: stop}
 	a.sending.Go(func() { outbox.Run(runCtx) })
-	store := users.NewStore(pool, outbox)
+	store := users.NewStore(pool, outbox, nil)
 	if err := createFirstAdmin(ctx, cfg, store, hasher, logger); err != nil {
 		a.Close()
 		return nil, err
@@ -89,12 +83,16 @@ func New(ctx context.Context, getenv func(string) string, logger *slog.Logger, o
 		a.Close()
 		return nil, err
 	}
-	a.handler, a.table = routes(cfg, store, hasher, dummy, logger)
+	a.handler, a.table, err = routes(cfg, store, hasher, dummy, logger)
+	if err != nil {
+		a.Close()
+		return nil, err
+	}
 	return a, nil
 }
 
 // createFirstAdmin creates the admin of the project environment if there is no user.
-func createFirstAdmin(ctx context.Context, cfg config, store *users.Store, hasher passwords.Hasher, logger *slog.Logger) error {
+func createFirstAdmin(ctx context.Context, cfg Config, store *users.Store, hasher passwords.Hasher, logger *slog.Logger) error {
 	n, err := store.Count(ctx)
 	if err != nil || n > 0 {
 		return err
@@ -142,15 +140,15 @@ type ownKeys map[string]ed25519.PublicKey
 func (k ownKeys) FetchKeys(context.Context) (map[string]ed25519.PublicKey, error) { return k, nil }
 
 // routes is the handler of the service and the route table it registers.
-func routes(cfg config, store *users.Store, hasher passwords.Hasher, dummy string, logger *slog.Logger) (http.Handler, []tokencheck.Route) {
+func routes(cfg Config, store *users.Store, hasher passwords.Hasher, dummy string, logger *slog.Logger) (http.Handler, []tokencheck.Route, error) {
 	keys := ownKeys{cfg.current.ID: cfg.current.Public()}
 	if cfg.previous != nil {
 		keys[cfg.previous.ID] = cfg.previous.Public()
 	}
 	verifier := tokencheck.NewVerifier(keys, tokencheck.Config{Issuer: cfg.issuer})
 	_ = verifier.LoadKeys(context.Background()) // in memory, cannot fail
-	issuer := tokens.NewIssuer(cfg.current, cfg.issuer, cfg.tokenTTL, time.Now)
-	cookies := tokencheck.Cookies{Secure: cfg.projectURL.Scheme == "https", IdleTimeout: cfg.idleTimeout, Now: time.Now}
+	issuer := tokens.NewIssuer(cfg.current, cfg.issuer, cfg.TokenTTL, time.Now)
+	cookies := tokencheck.Cookies{Secure: cfg.projectURL.Scheme == "https", IdleTimeout: cfg.IdleTimeout, Now: time.Now}
 	clients := clientaddr.Resolver{TrustedProxies: cfg.trustedProxies}
 	brake := throttle.New(throttle.Limits{PerName: cfg.failuresPerName, PerAddress: cfg.failuresPerAddr, Window: cfg.failureWindow}, time.Now)
 	manage := &usermanagement.Handlers{Users: store, Hasher: hasher, Logger: logger}
@@ -160,7 +158,7 @@ func routes(cfg config, store *users.Store, hasher passwords.Hasher, dummy strin
 	}
 	renew := &refresh.Handler{
 		Service: refresh.NewService(refresh.PostgresStore{Pool: store.Pool()}, verifier, issuer,
-			refresh.Rules{MaxAge: cfg.sessionMaxAge, IdleTimeout: cfg.idleTimeout}, time.Now),
+			refresh.Rules{MaxAge: cfg.SessionMaxAge, IdleTimeout: cfg.IdleTimeout}, time.Now),
 		Cookies: cookies, Logger: logger,
 	}
 	signOut := &logout.Handler{Users: store, Verifier: verifier, Cookies: cookies, Logger: logger}
@@ -170,10 +168,10 @@ func routes(cfg config, store *users.Store, hasher passwords.Hasher, dummy strin
 	// The route table: every route with the roles allowed (none: without sign-in, the token is checked by the
 	// handler itself or there is none). The overview of the service reads it (make docs).
 	table := []tokencheck.Route{
-		{Pattern: "GET /.well-known/jwks.json", Handler: jwks.Handler(keys)},
-		{Pattern: "POST /auth/login", Handler: signIn},
-		{Pattern: "POST /auth/refresh", Handler: renew},
-		{Pattern: "POST /auth/logout", Handler: signOut},
+		{Pattern: "GET /.well-known/jwks.json", Public: true, Handler: jwks.Handler(keys)},
+		{Pattern: "POST /auth/login", Public: true, Handler: signIn},
+		{Pattern: "POST /auth/refresh", Public: true, Handler: renew},
+		{Pattern: "POST /auth/logout", Public: true, Handler: signOut},
 		{Pattern: "GET /auth/me", Roles: tokencheck.AllRoles, Handler: http.HandlerFunc(me.Handler)},
 		{Pattern: "POST /auth/password", Roles: tokencheck.AllRoles, Handler: changePassword},
 		{Pattern: "GET /auth/users", Roles: admin, Handler: http.HandlerFunc(manage.List)},
@@ -184,8 +182,10 @@ func routes(cfg config, store *users.Store, hasher passwords.Hasher, dummy strin
 		{Pattern: "POST /auth/users/{id}/password", Roles: admin, Handler: http.HandlerFunc(manage.ResetPassword)},
 	}
 	mux := jsonhttp.NewServeMux()
-	tokencheck.Register(mux, verifier, table)
-	return observability.Middleware(logger, mux), table
+	if err := tokencheck.Register(mux, verifier, table); err != nil {
+		return nil, nil, err
+	}
+	return observability.Middleware(logger, mux), table, nil
 }
 
 // Handler is the HTTP handler of the service.

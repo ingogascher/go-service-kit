@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -15,7 +14,6 @@ import (
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 
-	"github.com/ingogascher/go-service-kit/contracttest"
 	"github.com/ingogascher/go-service-kit/messaging/messagingtest"
 	"github.com/ingogascher/go-service-kit/rabbitmqsetup"
 	"github.com/ingogascher/go-service-kit/tokencheck"
@@ -26,15 +24,15 @@ import (
 const (
 	userChanged = "auth.user_changed.v1"
 	publisher   = "auth-service"
-	consumer    = "beispiel-service"
+	consumer    = "konto"
 	waitEvent   = 20 * time.Second
 )
 
-// templateRegistry is the event registry of the contract repository of the service (the template's), with the
-// publisher of the user event replaced if one is given.
+// templateRegistry is the event registry of a project with the user event (publisher the auth service, one consumer),
+// with the publisher of the user event replaced if one is given.
 func templateRegistry(t *testing.T, publisherOfUserEvent string) rabbitmqsetup.Registry {
 	t.Helper()
-	reg, err := rabbitmqsetup.LoadRegistry(filepath.Join(contracttest.SchemasDir(t), "schemas", "event-registry.yaml"))
+	reg, err := rabbitmqsetup.ParseRegistry([]byte("events:\n  " + userChanged + ":\n    publisher: " + publisher + "\n    consumers: [" + consumer + "]\n"))
 	if err != nil {
 		t.Fatalf("given: registry: %v", err)
 	}

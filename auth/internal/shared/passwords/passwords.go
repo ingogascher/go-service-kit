@@ -36,3 +36,16 @@ type Hasher interface {
 	Hash(password string) (string, error)
 	Verify(password, encoded string) (bool, error)
 }
+
+// Rule is a password rule of the project in addition to the rules above: it returns the reason of a violation
+// (a–z and "_", starting with a letter), "" if the password is valid.
+type Rule func(name, password string) (reason string)
+
+// ruleReasonFallback is the reason of a violated project rule whose own reason does not follow the contract.
+const ruleReasonFallback = "password_rule"
+
+// Check checks a password for the user name against the rules above and then the project's rule (nil: none); nil
+// if it is valid. A violation of the rules above wins over one of the project's rule.
+func Check(extra Rule, name, password string) error {
+	return CheckRules(name, password) // TODO 012 Phase 4 (S-028)
+}

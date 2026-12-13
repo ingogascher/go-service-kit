@@ -51,6 +51,8 @@ type Identity struct {
 	Role      Role
 	SessionID string
 	ExpiresAt time.Time
+	// Claims are the own claims of the project in the token (every claim but the fixed ones), by name.
+	Claims map[string]any
 }
 
 // Errors of Verify and VerifyRequest.
@@ -69,6 +71,8 @@ type KeySource interface {
 // Config of a Verifier; zero durations mean the defaults.
 type Config struct {
 	Issuer string
+	// Roles is the role set of the project (nil: AllRoles); a token of another role is invalid.
+	Roles []Role
 	// RefreshInterval: keys are fetched again at the latest after this (default 5 min).
 	RefreshInterval time.Duration
 	// UnknownKeyInterval: at most one fetch per interval because of an unknown key ID (default 1 min).
@@ -285,17 +289,20 @@ func RequireRoles(v *Verifier, roles ...Role) func(http.Handler) http.Handler {
 	}
 }
 
-// Route is an entry of the route table of a service: a ServeMux pattern ("POST /auth/login"), the roles allowed
-// (nil: reachable without sign-in) and the handler. The table is the one place of the routes and their roles; the
-// overview of the service reads it from the source (package overview), so keep it a literal []tokencheck.Route.
+// Route is an entry of the route table of a service: a ServeMux pattern ("POST /auth/login"), whether it is public
+// (reachable without a token, served without a token check) or the roles allowed, and the handler. Every route is
+// public or names roles. The table is the one place of the routes and their roles; the overview of the service reads
+// it from the source (package overview), so keep it a literal []tokencheck.Route.
 type Route struct {
 	Pattern string
+	Public  bool
 	Roles   []Role
 	Handler http.Handler
 }
 
-// Register registers the routes on mux, each with roles behind RequireRoles(v, roles...).
-func Register(mux *http.ServeMux, v *Verifier, routes []Route) {
+// Register registers the routes on mux, each with roles behind RequireRoles(v, roles...), a public one without. A
+// route table that is open or contradictory is an error naming the route: the service does not start.
+func Register(mux *http.ServeMux, v *Verifier, routes []Route) error {
 	for _, route := range routes {
 		handler := route.Handler
 		if route.Roles != nil {
@@ -303,6 +310,7 @@ func Register(mux *http.ServeMux, v *Verifier, routes []Route) {
 		}
 		mux.Handle(route.Pattern, handler)
 	}
+	return nil
 }
 
 func hasRole(role Role, roles []Role) bool {

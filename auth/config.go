@@ -11,16 +11,18 @@ import (
 	"github.com/ingogascher/go-service-kit/auth/internal/shared/tokens"
 )
 
-// config is the configuration of the service from the environment.
-type config struct {
+// Config is the configuration of the service from the environment (LoadConfig): token lifetime (AUTH_TOKEN_TTL,
+// default 30m), idle timeout (AUTH_IDLE_TIMEOUT, 60m) and maximum session age (AUTH_SESSION_MAX_AGE, 168h), each
+// positive, and the settings of the README.
+type Config struct {
 	databaseURL     string
 	projectURL      *url.URL
 	current         tokens.Key
 	previous        *tokens.Key
 	issuer          string
-	tokenTTL        time.Duration
-	idleTimeout     time.Duration
-	sessionMaxAge   time.Duration
+	TokenTTL        time.Duration
+	IdleTimeout     time.Duration
+	SessionMaxAge   time.Duration
 	adminName       string
 	adminPassword   string
 	trustedProxies  []string
@@ -30,15 +32,15 @@ type config struct {
 	maxConcurrent   int
 }
 
-// loadConfig reads the configuration; every problem is named with its variable, all at once.
-func loadConfig(getenv func(string) string) (config, error) {
+// LoadConfig reads the configuration; every problem is named with its variable, all at once.
+func LoadConfig(getenv func(string) string) (Config, error) {
 	r := reader{getenv: getenv}
-	c := config{
+	c := Config{
 		databaseURL:     r.required("DATABASE_URL"),
 		issuer:          r.text("AUTH_TOKEN_ISSUER", "auth-service"),
-		tokenTTL:        r.duration("AUTH_TOKEN_TTL", 30*time.Minute),
-		idleTimeout:     r.duration("AUTH_IDLE_TIMEOUT", 60*time.Minute),
-		sessionMaxAge:   r.duration("AUTH_SESSION_MAX_AGE", 7*24*time.Hour),
+		TokenTTL:        r.duration("AUTH_TOKEN_TTL", 30*time.Minute),
+		IdleTimeout:     r.duration("AUTH_IDLE_TIMEOUT", 60*time.Minute),
+		SessionMaxAge:   r.duration("AUTH_SESSION_MAX_AGE", 7*24*time.Hour),
 		adminName:       getenv("AUTH_INITIAL_ADMIN_NAME"),
 		adminPassword:   getenv("AUTH_INITIAL_ADMIN_PASSWORD"),
 		failuresPerName: r.number("AUTH_LOGIN_MAX_FAILURES_PER_NAME", 5),
