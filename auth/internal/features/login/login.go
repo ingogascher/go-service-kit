@@ -43,6 +43,8 @@ type Handler struct {
 	Slots chan struct{}
 	// DummyHash is verified for an unknown name, so the answer takes as long as for a known one.
 	DummyHash string
+	// Claims delivers the own claims of the project (nil: none); an error is 503 without a session.
+	Claims tokens.ClaimSource
 }
 
 type request struct {
@@ -88,8 +90,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		jsonhttp.Error(w, http.StatusUnauthorized, "invalid_credentials")
 		return
 	}
+	ownClaims, err := ownClaims(ctx, h.Claims, user.ID)
+	if err != nil {
+		observability.Error(ctx, h.Logger, "login failed: own claims", err)
+		jsonhttp.Error(w, http.StatusServiceUnavailable, "unavailable")
+		return
+	}
 	h.Brake.Success(req.Name, addr)
-	h.openSession(w, r, user)
+	h.openSession(w, r, user, ownClaims)
 }
 
 // passwordMatches verifies the password — against a dummy hash for an unknown name, so both take the same time — and
@@ -113,7 +121,7 @@ func (h *Handler) passwordMatches(ctx context.Context, req request, addr string,
 }
 
 // openSession opens a session, issues its token and answers with the identity.
-func (h *Handler) openSession(w http.ResponseWriter, r *http.Request, user users.User) {
+func (h *Handler) openSession(w http.ResponseWriter, r *http.Request, user users.User, ownClaims map[string]any) {
 	ctx := r.Context()
 	sessionID, err := h.Users.OpenSession(ctx, user.ID)
 	if err != nil {
@@ -121,7 +129,7 @@ func (h *Handler) openSession(w http.ResponseWriter, r *http.Request, user users
 		jsonhttp.Error(w, http.StatusServiceUnavailable, "unavailable")
 		return
 	}
-	token, exp, err := h.Issuer.Issue(tokens.Subject{UserID: user.ID, Name: user.Name, Role: user.Role}, sessionID)
+	token, exp, err := h.Issuer.Issue(tokens.Subject{UserID: user.ID, Name: user.Name, Role: user.Role, Claims: ownClaims}, sessionID)
 	if err != nil {
 		observability.Error(ctx, h.Logger, "login failed", err)
 		jsonhttp.Error(w, http.StatusServiceUnavailable, "unavailable")
@@ -130,4 +138,12 @@ func (h *Handler) openSession(w http.ResponseWriter, r *http.Request, user users
 	web.Event(ctx, h.Logger, Event, user.ID, web.ResultSuccess)
 	h.Cookies.Set(w, token, exp)
 	jsonhttp.Write(w, http.StatusOK, tokencheck.IdentityBody{UserID: user.ID, Name: user.Name, Role: user.Role})
+}
+
+// ownClaims are the own claims of the project for the user, none without a source.
+func ownClaims(ctx context.Context, source tokens.ClaimSource, userID string) (map[string]any, error) {
+	if source == nil {
+		return nil, nil
+	}
+	return source(ctx, userID)
 }

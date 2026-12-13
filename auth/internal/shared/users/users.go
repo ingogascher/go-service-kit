@@ -25,9 +25,11 @@ type User struct {
 
 // Errors of the store.
 var (
-	ErrNotFound    = errors.New("users: not found")
-	ErrNameTaken   = errors.New("users: name taken")
-	ErrLastAdmin   = errors.New("users: last active admin")
+	ErrNotFound  = errors.New("users: not found")
+	ErrNameTaken = errors.New("users: name taken")
+	ErrLastAdmin = errors.New("users: last active admin")
+	// ErrHook wraps the error of the project's hook on a user change; the change did not happen.
+	ErrHook        = errors.New("users: hook on user change failed")
 	ErrInvalidName = errors.New("invalid_name: a user name has 1 to 64 characters from a-z, A-Z, 0-9 and . _ - @ +")
 )
 
@@ -124,7 +126,7 @@ func (s *Store) Create(ctx context.Context, name string, role tokencheck.Role, h
 		if err != nil {
 			return err
 		}
-		return s.recordChange(ctx, tx, u)
+		return s.recordChange(ctx, tx, u, ChangeCreated)
 	})
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
@@ -143,8 +145,8 @@ func (s *Store) change(ctx context.Context, id string, f func(tx pgx.Tx, u User,
 }
 
 // changeRecorded is change that also stores the changed user as ChangedEvent in the same transaction.
-func (s *Store) changeRecorded(ctx context.Context, id string, f func(tx pgx.Tx, u User, otherAdmins int) error) (User, error) {
-	u, err := s.lockedChange(ctx, id, f, s.recordChange)
+func (s *Store) changeRecorded(ctx context.Context, id, kind string, f func(tx pgx.Tx, u User, otherAdmins int) error) (User, error) {
+	u, err := s.lockedChange(ctx, id, f, func(ctx context.Context, tx pgx.Tx, u User) error { return s.recordChange(ctx, tx, u, kind) })
 	if err == nil {
 		s.sent()
 	}
@@ -190,7 +192,7 @@ func lastAdmin(u User, others int) bool {
 
 // SetRole changes the role; the sessions stay open (the next renewal carries the new role).
 func (s *Store) SetRole(ctx context.Context, id string, role tokencheck.Role) (User, error) {
-	return s.changeRecorded(ctx, id, func(tx pgx.Tx, u User, others int) error {
+	return s.changeRecorded(ctx, id, ChangeRole, func(tx pgx.Tx, u User, others int) error {
 		if role != tokencheck.RoleAdmin && lastAdmin(u, others) {
 			return ErrLastAdmin
 		}
@@ -201,7 +203,11 @@ func (s *Store) SetRole(ctx context.Context, id string, role tokencheck.Role) (U
 
 // SetActive activates or deactivates; deactivating ends every session of the user.
 func (s *Store) SetActive(ctx context.Context, id string, active bool) (User, error) {
-	return s.changeRecorded(ctx, id, func(tx pgx.Tx, u User, others int) error {
+	kind := ChangeDeactivated
+	if active {
+		kind = ChangeReactivated
+	}
+	return s.changeRecorded(ctx, id, kind, func(tx pgx.Tx, u User, others int) error {
 		if !active && lastAdmin(u, others) {
 			return ErrLastAdmin
 		}

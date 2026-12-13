@@ -107,7 +107,7 @@ func moduleVersions(t *testing.T) []int {
 }
 
 // 012 TC-029 — migrations: the module first, booked apart (S-036, S-037, S-038).
-func TestTC012_029_ModuleFirstBookedApart(t *testing.T) {
+func TestTC012_029_ModuleFirstBookedApart(t *testing.T) { //nolint:gocyclo // one table of cases, each with its own check
 	cases := []struct {
 		name          string
 		failingModule bool

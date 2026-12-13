@@ -2,9 +2,12 @@ package auth
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io/fs"
 
 	"github.com/ingogascher/go-service-kit/auth/internal/shared/passwords"
+	"github.com/ingogascher/go-service-kit/auth/internal/shared/tokens"
 	"github.com/ingogascher/go-service-kit/auth/internal/shared/users"
 	"github.com/ingogascher/go-service-kit/tokencheck"
 )
@@ -66,5 +69,39 @@ func (o Options) RoleSet() []tokencheck.Role {
 // Validate checks the options: the role set (role names, none twice, admin in it) and the names of the own claims
 // (none of the fixed claims of the token). The error names the role or the claim.
 func (o Options) Validate() error {
-	return nil // TODO 012 Phase 4 (S-023, S-030)
+	if err := tokencheck.CheckRoles(o.Roles); err != nil {
+		return err
+	}
+	if !tokencheck.InSet(tokencheck.RoleAdmin, o.RoleSet()) {
+		return fmt.Errorf("auth: the role set needs the role %q (user management)", tokencheck.RoleAdmin)
+	}
+	for _, name := range o.Claims.Names {
+		if tokencheck.FixedClaim(name) {
+			return fmt.Errorf("auth: own claim %q has the name of a fixed claim", name)
+		}
+	}
+	if len(o.Claims.Names) > 0 && o.Claims.Values == nil {
+		return errors.New("auth: own claims named without Claims.Values")
+	}
+	return nil
+}
+
+// claimSource delivers the named own claims from Claims.Values on the pool; nil without names.
+func (o Options) claimSource(db DB) tokens.ClaimSource {
+	if len(o.Claims.Names) == 0 {
+		return nil
+	}
+	return func(ctx context.Context, userID string) (map[string]any, error) {
+		values, err := o.Claims.Values(ctx, db, userID)
+		if err != nil {
+			return nil, err
+		}
+		out := make(map[string]any, len(o.Claims.Names))
+		for _, name := range o.Claims.Names {
+			if v, ok := values[name]; ok {
+				out[name] = v
+			}
+		}
+		return out, nil
+	}
 }

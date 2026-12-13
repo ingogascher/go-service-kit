@@ -152,7 +152,7 @@ func TestTC012_020_OwnPasswordRuleAtRouteAndFirstAdmin(t *testing.T) {
 		before := passwordHash(t, a, tokentest.Anna.ID)
 
 		// when: anna changes her password to one without a digit
-		w := a.Do(http.MethodPost, "/auth/password", map[string]string{"current": tokentest.Anna.Secret, "new": password}, support.StandardToken(), "")
+		w := a.Do(http.MethodPost, "/auth/password", map[string]string{"current_password": tokentest.Anna.Secret, "new_password": password}, support.StandardToken(), "")
 
 		// then
 		if w.Code != http.StatusUnprocessableEntity || support.Body(t, w)["reason"] != "needs_digit" {
@@ -313,7 +313,7 @@ func TestTC012_026_AnswersWithoutOwnClaims(t *testing.T) {
 			support.SetTenant(t, a.Pool, tokentest.Anna.ID, "nord")
 
 			// when
-			resp := tc.answer(a)
+			resp := tc.answer(a) //nolint:bodyclose // the body of a recorded response needs no close
 
 			// then
 			var body map[string]any

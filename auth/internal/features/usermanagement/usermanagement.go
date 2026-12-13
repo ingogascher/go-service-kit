@@ -31,6 +31,10 @@ type Handlers struct {
 	Users  *users.Store
 	Hasher passwords.Hasher
 	Logger *slog.Logger
+	// Roles is the role set of the project; a role outside is invalid_role.
+	Roles []tokencheck.Role
+	// Rule is the password rule of the project (nil: none).
+	Rule passwords.Rule
 }
 
 // List answers GET /auth/users.
@@ -62,7 +66,7 @@ func (h *Handlers) Create(w http.ResponseWriter, r *http.Request) {
 		jsonhttp.Error(w, http.StatusBadRequest, "invalid_request")
 		return
 	}
-	role, ok := tokencheck.ParseRole(req.Role)
+	role, ok := h.role(req.Role)
 	reason := ""
 	switch {
 	case users.CheckName(req.Name) != nil:
@@ -71,7 +75,7 @@ func (h *Handlers) Create(w http.ResponseWriter, r *http.Request) {
 		reason = "invalid_role"
 	}
 	if reason == "" {
-		reason = ruleReason(req.Name, req.Password)
+		reason = ruleReason(h.Rule, req.Name, req.Password)
 	}
 	if reason != "" {
 		web.Event(ctx, h.Logger, EventCreated, admin.UserID, web.ResultRejected, slog.String("reason", reason))
@@ -98,9 +102,9 @@ func (h *Handlers) Create(w http.ResponseWriter, r *http.Request) {
 }
 
 // ruleReason is the violated password rule, "" if none.
-func ruleReason(name, password string) string {
+func ruleReason(extra passwords.Rule, name, password string) string {
 	var rule *passwords.RuleError
-	if errors.As(passwords.CheckRules(name, password), &rule) {
+	if errors.As(passwords.Check(extra, name, password), &rule) {
 		return rule.Reason
 	}
 	return ""
@@ -115,7 +119,7 @@ func (h *Handlers) ChangeRole(w http.ResponseWriter, r *http.Request) {
 		jsonhttp.Error(w, http.StatusBadRequest, "invalid_request")
 		return
 	}
-	role, ok := tokencheck.ParseRole(req.Role)
+	role, ok := h.role(req.Role)
 	if !ok {
 		h.reject(w, r, EventRoleChanged, http.StatusUnprocessableEntity, "invalid_user", "invalid_role")
 		return
@@ -151,7 +155,7 @@ func (h *Handlers) ResetPassword(w http.ResponseWriter, r *http.Request) {
 		h.answer(w, r, EventPasswordReset, target, err)
 		return
 	}
-	if reason := ruleReason(target.Name, req.Password); reason != "" {
+	if reason := ruleReason(h.Rule, target.Name, req.Password); reason != "" {
 		h.reject(w, r, EventPasswordReset, http.StatusUnprocessableEntity, "invalid_password", reason)
 		return
 	}
@@ -190,5 +194,15 @@ func (h *Handlers) reject(w http.ResponseWriter, r *http.Request, event string, 
 
 func (h *Handlers) unavailable(w http.ResponseWriter, r *http.Request, err error) {
 	observability.Error(r.Context(), h.Logger, "user management failed", err)
+	if errors.Is(err, users.ErrHook) {
+		jsonhttp.Error(w, http.StatusInternalServerError, "internal_error")
+		return
+	}
 	jsonhttp.Error(w, http.StatusServiceUnavailable, "unavailable")
+}
+
+// role is the role named s, false if it is not in the role set of the project.
+func (h *Handlers) role(s string) (tokencheck.Role, bool) {
+	r := tokencheck.Role(s)
+	return r, tokencheck.InSet(r, h.Roles)
 }

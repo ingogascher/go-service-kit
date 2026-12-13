@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ingogascher/go-service-kit/clientaddr"
@@ -54,6 +55,9 @@ type App struct {
 // and creates the first admin if there is no user yet. Missing or invalid settings are an error naming the variable
 // or the violated rule: the service does not start.
 func New(ctx context.Context, getenv func(string) string, logger *slog.Logger, opts Options) (*App, error) {
+	if err := opts.Validate(); err != nil {
+		return nil, err
+	}
 	cfg, err := LoadConfig(getenv)
 	mq, mqErr := messaging.ConfigFromEnv(getenv, logger)
 	if err := errors.Join(err, mqErr); err != nil {
@@ -73,8 +77,12 @@ func New(ctx context.Context, getenv func(string) string, logger *slog.Logger, o
 	runCtx, stop := context.WithCancel(context.WithoutCancel(ctx))
 	a := &App{pool: pool, events: events, stop: stop}
 	a.sending.Go(func() { outbox.Run(runCtx) })
-	store := users.NewStore(pool, outbox, nil)
-	if err := createFirstAdmin(ctx, cfg, store, hasher, logger); err != nil {
+	store := users.NewStore(pool, outbox, opts.OnUserChange)
+	if err := checkStoredRoles(ctx, pool, opts.RoleSet()); err != nil {
+		a.Close()
+		return nil, err
+	}
+	if err := createFirstAdmin(ctx, cfg, store, hasher, opts.PasswordRule, logger); err != nil {
 		a.Close()
 		return nil, err
 	}
@@ -83,7 +91,7 @@ func New(ctx context.Context, getenv func(string) string, logger *slog.Logger, o
 		a.Close()
 		return nil, err
 	}
-	a.handler, a.table, err = routes(cfg, store, hasher, dummy, logger)
+	a.handler, a.table, err = routes(cfg, opts, store, hasher, dummy, logger)
 	if err != nil {
 		a.Close()
 		return nil, err
@@ -92,7 +100,8 @@ func New(ctx context.Context, getenv func(string) string, logger *slog.Logger, o
 }
 
 // createFirstAdmin creates the admin of the project environment if there is no user.
-func createFirstAdmin(ctx context.Context, cfg Config, store *users.Store, hasher passwords.Hasher, logger *slog.Logger) error {
+func createFirstAdmin(ctx context.Context, cfg Config, store *users.Store, hasher passwords.Hasher, rule passwords.Rule,
+	logger *slog.Logger) error {
 	n, err := store.Count(ctx)
 	if err != nil || n > 0 {
 		return err
@@ -110,7 +119,7 @@ func createFirstAdmin(ctx context.Context, cfg Config, store *users.Store, hashe
 	if err := users.CheckName(cfg.adminName); err != nil {
 		return fmt.Errorf("AUTH_INITIAL_ADMIN_NAME: %w", err)
 	}
-	if err := passwords.CheckRules(cfg.adminName, cfg.adminPassword); err != nil {
+	if err := passwords.Check(rule, cfg.adminName, cfg.adminPassword); err != nil {
 		return fmt.Errorf("AUTH_INITIAL_ADMIN_PASSWORD: %w", err)
 	}
 	hash, err := hasher.Hash(cfg.adminPassword)
@@ -140,29 +149,31 @@ type ownKeys map[string]ed25519.PublicKey
 func (k ownKeys) FetchKeys(context.Context) (map[string]ed25519.PublicKey, error) { return k, nil }
 
 // routes is the handler of the service and the route table it registers.
-func routes(cfg Config, store *users.Store, hasher passwords.Hasher, dummy string, logger *slog.Logger) (http.Handler, []tokencheck.Route, error) {
+func routes(cfg Config, opts Options, store *users.Store, hasher passwords.Hasher, dummy string, logger *slog.Logger) (http.Handler, []tokencheck.Route, error) {
+	set := opts.RoleSet()
+	claims := opts.claimSource(store.Pool())
 	keys := ownKeys{cfg.current.ID: cfg.current.Public()}
 	if cfg.previous != nil {
 		keys[cfg.previous.ID] = cfg.previous.Public()
 	}
-	verifier := tokencheck.NewVerifier(keys, tokencheck.Config{Issuer: cfg.issuer})
+	verifier := tokencheck.NewVerifier(keys, tokencheck.Config{Issuer: cfg.issuer, Roles: set})
 	_ = verifier.LoadKeys(context.Background()) // in memory, cannot fail
 	issuer := tokens.NewIssuer(cfg.current, cfg.issuer, cfg.TokenTTL, time.Now)
 	cookies := tokencheck.Cookies{Secure: cfg.projectURL.Scheme == "https", IdleTimeout: cfg.IdleTimeout, Now: time.Now}
 	clients := clientaddr.Resolver{TrustedProxies: cfg.trustedProxies}
 	brake := throttle.New(throttle.Limits{PerName: cfg.failuresPerName, PerAddress: cfg.failuresPerAddr, Window: cfg.failureWindow}, time.Now)
-	manage := &usermanagement.Handlers{Users: store, Hasher: hasher, Logger: logger}
+	manage := &usermanagement.Handlers{Users: store, Hasher: hasher, Logger: logger, Roles: set, Rule: opts.PasswordRule}
 	signIn := &login.Handler{
 		Users: store, Hasher: hasher, Brake: brake, Clients: clients, Issuer: issuer, Cookies: cookies, Logger: logger,
-		Slots: make(chan struct{}, cfg.maxConcurrent), DummyHash: dummy,
+		Slots: make(chan struct{}, cfg.maxConcurrent), DummyHash: dummy, Claims: claims,
 	}
 	renew := &refresh.Handler{
 		Service: refresh.NewService(refresh.PostgresStore{Pool: store.Pool()}, verifier, issuer,
-			refresh.Rules{MaxAge: cfg.SessionMaxAge, IdleTimeout: cfg.IdleTimeout}, time.Now),
+			refresh.Rules{MaxAge: cfg.SessionMaxAge, IdleTimeout: cfg.IdleTimeout}, time.Now).WithClaims(claims),
 		Cookies: cookies, Logger: logger,
 	}
 	signOut := &logout.Handler{Users: store, Verifier: verifier, Cookies: cookies, Logger: logger}
-	changePassword := &password.Handler{Users: store, Hasher: hasher, Brake: brake, Clients: clients, Logger: logger}
+	changePassword := &password.Handler{Users: store, Hasher: hasher, Brake: brake, Clients: clients, Logger: logger, Rule: opts.PasswordRule}
 	admin := []tokencheck.Role{tokencheck.RoleAdmin}
 
 	// The route table: every route with the roles allowed (none: without sign-in, the token is checked by the
@@ -172,8 +183,8 @@ func routes(cfg Config, store *users.Store, hasher passwords.Hasher, dummy strin
 		{Pattern: "POST /auth/login", Public: true, Handler: signIn},
 		{Pattern: "POST /auth/refresh", Public: true, Handler: renew},
 		{Pattern: "POST /auth/logout", Public: true, Handler: signOut},
-		{Pattern: "GET /auth/me", Roles: tokencheck.AllRoles, Handler: http.HandlerFunc(me.Handler)},
-		{Pattern: "POST /auth/password", Roles: tokencheck.AllRoles, Handler: changePassword},
+		{Pattern: "GET /auth/me", Roles: set, Handler: http.HandlerFunc(me.Handler)},
+		{Pattern: "POST /auth/password", Roles: set, Handler: changePassword},
 		{Pattern: "GET /auth/users", Roles: admin, Handler: http.HandlerFunc(manage.List)},
 		{Pattern: "POST /auth/users", Roles: admin, Handler: http.HandlerFunc(manage.Create)},
 		{Pattern: "POST /auth/users/{id}/role", Roles: admin, Handler: http.HandlerFunc(manage.ChangeRole)},
@@ -213,7 +224,7 @@ func (a *App) Close() {
 
 // Run starts the service from the environment with the log after the log contract on out and serves on
 // LISTEN_ADDRESS (default :8080) until ctx ends.
-func Run(ctx context.Context, getenv func(string) string, out io.Writer) error {
+func Run(ctx context.Context, getenv func(string) string, out io.Writer, opts Options) error {
 	service, err := observability.ServiceFromEnv(getenv)
 	if err != nil {
 		return err
@@ -224,7 +235,7 @@ func Run(ctx context.Context, getenv func(string) string, out io.Writer) error {
 		return err
 	}
 	defer func() { _ = shutdownTracing(context.WithoutCancel(ctx)) }()
-	a, err := New(ctx, getenv, logger, Options{})
+	a, err := New(ctx, getenv, logger, opts)
 	if err != nil {
 		observability.Error(ctx, logger, "auth service does not start", err)
 		return err
@@ -233,8 +244,9 @@ func Run(ctx context.Context, getenv func(string) string, out io.Writer) error {
 	return server.Serve(ctx, logger, server.ListenAddress(getenv), a.Handler())
 }
 
-// Migrate applies the database migrations (command migrate).
-func Migrate(ctx context.Context, getenv func(string) string, out io.Writer) error {
+// Migrate applies the database migrations (command migrate): first the module's, then the project's (opts.Migrations),
+// each with its own bookkeeping.
+func Migrate(ctx context.Context, getenv func(string) string, out io.Writer, opts Options) error {
 	service, err := observability.ServiceFromEnv(getenv)
 	if err != nil {
 		return err
@@ -249,10 +261,28 @@ func Migrate(ctx context.Context, getenv func(string) string, out io.Writer) err
 		return err
 	}
 	defer pool.Close()
-	if err := db.Migrate(ctx, pool); err != nil {
+	if err := db.Run(ctx, pool, db.Module(), db.Project(opts.Migrations)); err != nil {
 		observability.Error(ctx, logger, "migration failed", err)
 		return err
 	}
 	logger.InfoContext(ctx, "migrations applied", "event.name", "db.migrated")
 	return nil
+}
+
+// checkStoredRoles refuses the start while a user has a role outside the role set; the error names the role, never a
+// user (S-027).
+func checkStoredRoles(ctx context.Context, pool *pgxpool.Pool, set []tokencheck.Role) error {
+	names := make([]string, len(set))
+	for i, r := range set {
+		names[i] = string(r)
+	}
+	var role string
+	err := pool.QueryRow(ctx, "SELECT role FROM users WHERE NOT (role = ANY($1)) ORDER BY role LIMIT 1", names).Scan(&role)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return fmt.Errorf("auth: a user has the role %q, which is not in the role set", role)
 }

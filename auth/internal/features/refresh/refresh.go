@@ -57,6 +57,14 @@ type Service struct {
 	issuer   *tokens.Issuer
 	rules    Rules
 	now      func() time.Time
+	// Claims delivers the own claims of the project (nil: none); set with WithClaims.
+	claims tokens.ClaimSource
+}
+
+// WithClaims lets the renewal add the own claims of the project, read anew for every token.
+func (s *Service) WithClaims(source tokens.ClaimSource) *Service {
+	s.claims = source
+	return s
 }
 
 // NewService returns the renewal with its store, the verifier of the service's own keys, the issuer, rules and clock.
@@ -89,6 +97,11 @@ func (s *Service) Refresh(ctx context.Context, raw string) (Result, error) {
 		return Result{}, ErrRejected
 	}
 	subject := tokens.Subject{UserID: session.UserID, Name: session.UserName, Role: session.UserRole}
+	if s.claims != nil {
+		if subject.Claims, err = s.claims(ctx, session.UserID); err != nil {
+			return Result{}, fmt.Errorf("refresh: own claims: %w", err)
+		}
+	}
 	token, exp, err := s.issuer.Issue(subject, id.SessionID)
 	if err != nil {
 		return Result{}, fmt.Errorf("refresh: %w", err)

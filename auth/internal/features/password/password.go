@@ -28,6 +28,8 @@ type Handler struct {
 	Brake   *throttle.Limiter
 	Clients clientaddr.Resolver
 	Logger  *slog.Logger
+	// Rule is the password rule of the project (nil: none).
+	Rule passwords.Rule
 }
 
 type request struct {
@@ -66,7 +68,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var rule *passwords.RuleError
-	if err := passwords.CheckRules(user.Name, req.New); errors.As(err, &rule) {
+	if err := passwords.Check(h.Rule, user.Name, req.New); errors.As(err, &rule) {
 		web.Event(ctx, h.Logger, Event, user.ID, web.ResultRejected, slog.String("reason", rule.Reason))
 		jsonhttp.ErrorWithReason(w, http.StatusUnprocessableEntity, "invalid_password", rule.Reason)
 		return

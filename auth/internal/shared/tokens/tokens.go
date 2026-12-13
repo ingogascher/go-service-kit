@@ -3,6 +3,7 @@
 package tokens
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/x509"
 	"encoding/base64"
@@ -48,7 +49,12 @@ type Subject struct {
 	UserID string
 	Name   string
 	Role   tokencheck.Role
+	// Claims are the own claims of the project (none of the fixed names), added to the token.
+	Claims map[string]any
 }
+
+// ClaimSource delivers the own claims of the project for a user; nil: none.
+type ClaimSource func(ctx context.Context, userID string) (map[string]any, error)
 
 // Issuer signs new tokens with the current key.
 type Issuer struct {
@@ -66,28 +72,17 @@ func NewIssuer(key Key, issuer string, ttl time.Duration, now func() time.Time) 
 	return &Issuer{key: key, issuer: issuer, ttl: ttl, now: now}
 }
 
-type claims struct {
-	jwt.RegisteredClaims
-	SessionID string `json:"sid"`
-	Name      string `json:"name"`
-	Role      string `json:"role"`
-}
-
 // Issue signs a token for the subject in the session; it returns the token and its expiry.
 func (i *Issuer) Issue(s Subject, sessionID string) (string, time.Time, error) {
 	now := i.now().Truncate(time.Second)
 	exp := now.Add(i.ttl)
-	token := jwt.NewWithClaims(jwt.SigningMethodEdDSA, claims{
-		RegisteredClaims: jwt.RegisteredClaims{
-			Subject:   s.UserID,
-			Issuer:    i.issuer,
-			IssuedAt:  jwt.NewNumericDate(now),
-			ExpiresAt: jwt.NewNumericDate(exp),
-		},
-		SessionID: sessionID,
-		Name:      s.Name,
-		Role:      string(s.Role),
-	})
+	c := jwt.MapClaims{}
+	for k, v := range s.Claims {
+		c[k] = v
+	}
+	c["sub"], c["iss"], c["iat"], c["exp"] = s.UserID, i.issuer, now.Unix(), exp.Unix()
+	c["sid"], c["name"], c["role"] = sessionID, s.Name, string(s.Role)
+	token := jwt.NewWithClaims(jwt.SigningMethodEdDSA, c)
 	token.Header["kid"] = i.key.ID
 	raw, err := token.SignedString(i.key.Private)
 	if err != nil {

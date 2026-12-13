@@ -2,6 +2,7 @@ package users
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -28,11 +29,17 @@ type Outbox interface {
 	Wake()
 }
 
-// recordChange stores the event about the user in the transaction of the change.
-func (s *Store) recordChange(ctx context.Context, tx pgx.Tx, u User) error {
+// recordChange calls the hook of the project and stores the event about the user, both in the transaction of the
+// change: an error of the hook rolls the change back.
+func (s *Store) recordChange(ctx context.Context, tx pgx.Tx, u User, kind string) error {
 	status := "active"
 	if !u.Active {
 		status = "deactivated"
+	}
+	if s.hook != nil {
+		if err := s.hook(ctx, tx, Change{UserID: u.ID, Kind: kind, Role: u.Role, Status: status}); err != nil {
+			return fmt.Errorf("%w: %w", ErrHook, err)
+		}
 	}
 	e, err := messaging.NewEvent(ctx, ChangedEvent, changed{UserID: u.ID, Role: u.Role, Status: status, ChangedAt: time.Now().UTC()})
 	if err != nil {

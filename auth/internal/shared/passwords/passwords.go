@@ -3,6 +3,7 @@
 package passwords
 
 import (
+	"regexp"
 	"strings"
 	"unicode/utf8"
 )
@@ -44,8 +45,21 @@ type Rule func(name, password string) (reason string)
 // ruleReasonFallback is the reason of a violated project rule whose own reason does not follow the contract.
 const ruleReasonFallback = "password_rule"
 
+// reasonForm is the form of the reason of a project rule (a–z and "_", starting with a letter).
+var reasonForm = regexp.MustCompile(`^[a-z][a-z_]*$`)
+
 // Check checks a password for the user name against the rules above and then the project's rule (nil: none); nil
 // if it is valid. A violation of the rules above wins over one of the project's rule.
 func Check(extra Rule, name, password string) error {
-	return CheckRules(name, password) // TODO 012 Phase 4 (S-028)
+	if err := CheckRules(name, password); err != nil || extra == nil {
+		return err
+	}
+	reason := extra(name, password)
+	switch {
+	case reason == "":
+		return nil
+	case !reasonForm.MatchString(reason):
+		return &RuleError{Reason: ruleReasonFallback}
+	}
+	return &RuleError{Reason: reason}
 }
