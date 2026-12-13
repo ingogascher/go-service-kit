@@ -53,7 +53,9 @@ func readService(fsys fs.FS, root string) (serviceModel, error) {
 	s := serviceModel{name: name, purpose: sentence(packageComment(fsys, "cmd/"+name))}
 	module := modulePath(fsys)
 	fromModule := usesModuleAuth(fsys, name)
+	var project *projectRoles
 	if fromModule {
+		project = projectRoleSet(fsys, name)
 		view, err := moduleAuthView(fsys, root, name)
 		if err != nil {
 			return s, err
@@ -82,7 +84,7 @@ func readService(fsys fs.FS, root string) (serviceModel, error) {
 		s.events = append(s.events, e)
 	}
 	described := descriptions(fsys, name)
-	for _, r := range serviceRoutes(fsys, module) {
+	for _, r := range serviceRoutes(fsys, module, project) {
 		r.description, r.inContract = described[r.method+" "+r.path]
 		s.routes = append(s.routes, r)
 	}

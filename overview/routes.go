@@ -45,25 +45,26 @@ func rolesText(r route) string {
 	return strings.Join(names, ", ")
 }
 
-// serviceRoutes are the entries of the route tables ([]tokencheck.Route) in internal/app, in their order.
-func serviceRoutes(fsys fs.FS, module string) []route {
+// serviceRoutes are the entries of the route tables ([]tokencheck.Route) in internal/app, in their order. project is the
+// role set an auth service of the module gets from its project (RoleSet() in the table); nil for any other service.
+func serviceRoutes(fsys fs.FS, module string, project *projectRoles) []route {
 	pkgs, _ := readPackages(fsys, "internal/app")
 	var out []route
 	for _, dir := range sortedKeys(pkgs) {
 		globals := packageDefinitions(pkgs[dir])
 		for _, f := range pkgs[dir].files {
-			out = append(out, routesOfFile(f, module, globals)...)
+			out = append(out, routesOfFile(f, module, globals, project)...)
 		}
 	}
 	return out
 }
 
-func routesOfFile(f *ast.File, module string, globals definitions) []route {
+func routesOfFile(f *ast.File, module string, globals definitions, project *projectRoles) []route {
 	imports := importNames(f)
 	var out []route
 	for _, decl := range f.Decls {
 		locals := declDefinitions(decl)
-		names := names{values: maps.Clone(globals.values), roles: readable(locals, globals)}
+		names := names{values: maps.Clone(globals.values), roles: readable(locals, globals), project: project}
 		maps.Copy(names.values, locals.values)
 		ast.Inspect(decl, func(n ast.Node) bool {
 			lit, ok := n.(*ast.CompositeLit)
@@ -129,8 +130,9 @@ func (d definitions) addFields(fields *ast.FieldList) {
 // names are what an entry of a route table can refer to: values for the handler (the last value wins), roles only
 // for names defined exactly once (readable).
 type names struct {
-	values map[string]ast.Expr
-	roles  map[string]ast.Expr
+	values  map[string]ast.Expr
+	roles   map[string]ast.Expr
+	project *projectRoles
 }
 
 // readable are the names whose value is certain without scopes: defined exactly once, in the declaration or else in
@@ -231,7 +233,7 @@ func routeOf(entry *ast.CompositeLit, imports map[string]string, refs names, mod
 			r.method, r.path = splitPattern(stringValue(kv.Value))
 		case "Roles":
 			var read bool
-			r.roles, read = rolesOf(kv.Value, refs.roles, 0)
+			r.roles, read = rolesOf(kv.Value, refs.roles, refs.project, 0)
 			r.rolesUnread = !read
 		case "Handler":
 			r.slice = sliceOf(kv.Value, imports, refs.values, module, 0)
@@ -257,10 +259,10 @@ func splitPattern(pattern string) (string, string) {
 }
 
 // rolesOf evaluates the Roles of an entry: a tokencheck role list, a literal of roles or a variable (local or of the
-// package) holding one; nil is a route without sign-in. A call RoleSet() (the role set of the auth service from
-// auth.Options) reads as the predefined set — the overview does not run the wiring of the project. Anything else — another
-// call, an unknown identifier — is not read (false), so the overview never calls such a route public.
-func rolesOf(e ast.Expr, locals map[string]ast.Expr, depth int) ([]tokencheck.Role, bool) {
+// package) holding one; nil is a route without sign-in. A call RoleSet() in the auth service of the module is the role
+// set of its project (projectRoleSet). Anything else — another call, an unknown identifier — is not read (false), so
+// the overview never calls such a route public.
+func rolesOf(e ast.Expr, locals map[string]ast.Expr, project *projectRoles, depth int) ([]tokencheck.Role, bool) {
 	if depth > 3 {
 		return nil, false
 	}
@@ -269,20 +271,20 @@ func rolesOf(e ast.Expr, locals map[string]ast.Expr, depth int) ([]tokencheck.Ro
 		roles, ok := roleSets[v.Sel.Name]
 		return roles, ok
 	case *ast.CallExpr:
-		if sel, ok := v.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "RoleSet" && len(v.Args) == 0 {
-			return tokencheck.AllRoles, true
+		if sel, ok := v.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "RoleSet" && len(v.Args) == 0 && project != nil {
+			return project.roles, project.read
 		}
 	case *ast.Ident:
 		if v.Name == "nil" {
 			return nil, true
 		}
 		if value, ok := locals[v.Name]; ok {
-			return rolesOf(value, locals, depth+1)
+			return rolesOf(value, locals, project, depth+1)
 		}
 	case *ast.CompositeLit:
 		roles := []tokencheck.Role{}
 		for _, elt := range v.Elts {
-			r, ok := rolesOf(elt, locals, depth+1)
+			r, ok := rolesOf(elt, locals, project, depth+1)
 			if !ok {
 				return nil, false
 			}
