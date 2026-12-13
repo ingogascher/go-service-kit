@@ -54,11 +54,12 @@ case $step in
     deps-audit)
         govulncheck ./... ;;
     secrets)
-        # Arbeitsbaum und die ganze Git-Historie: das Repo ist öffentlich, auch alte Commits sind lesbar.
+        # Arbeitsbaum und die ganze Git-Historie: das Repo ist öffentlich, auch alte Commits sind lesbar. --verbose nennt
+        # je Fund Datei, Zeile und Commit (das Geheimnis selbst bleibt geschwärzt).
         status=0
-        gitleaks dir . --no-banner --redact || status=1
+        gitleaks dir . --no-banner --redact --verbose || status=1
         if [ -e /gitdir/HEAD ]; then
-            GIT_DIR=/gitdir GIT_WORK_TREE="$ROOT" gitleaks git "$ROOT" --no-banner --redact || status=1
+            GIT_DIR=/gitdir GIT_WORK_TREE="$ROOT" gitleaks git "$ROOT" --no-banner --redact --verbose || status=1
         else
             echo "secrets: keine Git-Historie im Dev-Container (/gitdir) — make dev-up" >&2
             status=1
