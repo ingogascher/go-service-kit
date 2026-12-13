@@ -27,14 +27,20 @@ type Set struct {
 }
 
 // Module is the set of the module's own migrations.
+// ModuleTable is the bookkeeping of the module's migrations, apart from the project's (schema_migrations).
+const ModuleTable = "go_service_kit_migrations"
+
+// ProjectTable is the bookkeeping of the project's migrations.
+const ProjectTable = "schema_migrations"
+
 func Module() Set {
-	files, _ := fs.Sub(migrations, "migrations")                                 // a fixed directory of the embedded files
-	return Set{Name: "go-service-kit", Table: "schema_migrations", Files: files} // TODO 012 Phase 4 (S-036)
+	files, _ := fs.Sub(migrations, "migrations") // a fixed directory of the embedded files
+	return Set{Name: "go-service-kit", Table: ModuleTable, Files: files}
 }
 
 // Project is the set of the project's own migrations.
 func Project(files fs.FS) Set {
-	return Set{Name: "project", Table: "schema_migrations", Files: files}
+	return Set{Name: "project", Table: ProjectTable, Files: files}
 }
 
 // Open connects to the database.
@@ -66,6 +72,9 @@ func Run(ctx context.Context, pool *pgxpool.Pool, sets ...Set) error {
 		return fmt.Errorf("migrate: lock: %w", err)
 	}
 	defer conn.Exec(context.WithoutCancel(ctx), "SELECT pg_advisory_unlock($1)", migrationLock) //nolint:errcheck // released with the session anyway
+	if err := adopt(ctx, pool); err != nil {
+		return err
+	}
 	for _, set := range sets {
 		if err := applySet(ctx, pool, set); err != nil {
 			return err
