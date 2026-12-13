@@ -71,6 +71,12 @@ func (l *Limiter) Allowed(name, addr string) bool {
 	return l.countRecent(l.byName[nameKey(name, addr)]) < l.limits.PerName && l.countRecent(l.byAddress[addr]) < l.limits.PerAddress
 }
 
+// RetryAfter is the number of whole seconds until a login of the name from the address is allowed again; 0 while
+// it is allowed. Not yet implemented (015 phase 3): it tells no wait, as before.
+func (l *Limiter) RetryAfter(_, _ string) int {
+	return 0
+}
+
 // Failure counts a failed attempt.
 func (l *Limiter) Failure(name, addr string) {
 	l.mu.Lock()

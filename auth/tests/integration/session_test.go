@@ -235,13 +235,45 @@ func changePasswordGiven(t *testing.T, tc changePasswordCase) (a *support.App, t
 	return a, tokenA, tokenB, body
 }
 
-// Changing the own password ends every other session; failures count for the login brake.
-func TestChangePassword(t *testing.T) {
+// unknownFieldNothingChanged: the answer is invalid_request; anna's old password, session B and gast's password stay;
+// the request was no failed attempt: after 4 failures from the same address the next login with the right password
+// succeeds.
+func unknownFieldNothingChanged(t *testing.T, a *support.App, w *httptest.ResponseRecorder, _ changePasswordCase, _, tokenB string) {
+	t.Helper()
+	if code := support.Body(t, w)["error"]; code != "invalid_request" {
+		t.Errorf("error %v, want invalid_request", code)
+	}
+	for range 4 {
+		a.Login("anna", "falsch-falsch-falsch", "")
+	}
+	if got := a.Login("anna", tokentest.Anna.Secret, "").Code; got != http.StatusOK {
+		t.Errorf("login with old password after 4 failures %d, want 200", got)
+	}
+	if a.Refresh(tokenB).Code != http.StatusOK {
+		t.Error("refresh with B failed")
+	}
+	if a.Login("gast", tokentest.Gast.Secret, "198.51.100.1").Code != http.StatusOK {
+		t.Error("gast's password changed")
+	}
+}
+
+// sessionBStays: session B still renews.
+func sessionBStays(t *testing.T, a *support.App, _ *httptest.ResponseRecorder, _ changePasswordCase, _, tokenB string) {
+	t.Helper()
+	if a.Refresh(tokenB).Code != http.StatusOK {
+		t.Error("refresh with B failed")
+	}
+}
+
+// 015 TC-003 (ersetzt 006 TC-030) — changing the own password ends every other session; failures count for the login
+// brake; a body with a field beyond the contract is refused and counts for nothing (S-004, S-005).
+func TestTC015_003_ChangePassword(t *testing.T) {
 	cases := []changePasswordCase{
 		{"right current, valid new", tokentest.Anna.Secret, changePasswordSecret, false, 0, http.StatusOK, newPasswordOnly},
-		{"right current, valid new, body names gast", tokentest.Anna.Secret, changePasswordSecret, true, 0, http.StatusOK, newPasswordOnly},
+		{"right current, valid new, body names gast", tokentest.Anna.Secret, changePasswordSecret, true, 0, http.StatusBadRequest, unknownFieldNothingChanged},
 		{"wrong current", "falsch-falsch-falsch", changePasswordSecret, false, 0, http.StatusUnauthorized, nothingChangedAndCounted},
 		{"right current after 5 failures", tokentest.Anna.Secret, changePasswordSecret, false, 5, http.StatusTooManyRequests, lockedButOtherAddressSignsIn},
+		{"right current, valid new, extra field, after 5 failures", tokentest.Anna.Secret, changePasswordSecret, true, 5, http.StatusBadRequest, sessionBStays},
 		{"new 11 characters", tokentest.Anna.Secret, "kurz-11-zei", false, 0, http.StatusUnprocessableEntity, rejectedTooShort},
 	}
 	for _, tc := range cases {

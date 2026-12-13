@@ -102,6 +102,26 @@ type AuthFake struct {
 	recorder
 	Server        *httptest.Server
 	RefreshStatus int // status of /auth/refresh; 200 renews to T2
+	// LoginAnswer replaces the answer to /auth/login (Status 0: as usual).
+	LoginAnswer Answer
+}
+
+// Answer is an answer a fake gives instead of its usual one: status and headers (Status 0: the usual answer).
+type Answer struct {
+	Status int
+	Header http.Header
+}
+
+// write writes the answer and tells whether it did (Status set).
+func (a Answer) write(w http.ResponseWriter) bool {
+	if a.Status == 0 {
+		return false
+	}
+	for k, v := range a.Header {
+		w.Header()[k] = v
+	}
+	writeJSON(w, a.Status, userAnna)
+	return true
 }
 
 // Answers of the fake auth service, as the contract describes them.
@@ -131,6 +151,9 @@ func (a *AuthFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write(tokentest.JWKS(tokentest.K1))
 	case "POST /auth/login":
+		if a.LoginAnswer.write(w) {
+			return
+		}
 		tokenCookie(w, StandardToken)
 		writeJSON(w, http.StatusOK, userAnna)
 	case "POST /auth/refresh":
@@ -152,11 +175,16 @@ func (a *AuthFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 type ServiceFake struct {
 	recorder
 	Server *httptest.Server
+	// Answer replaces the answer 200 (Status 0: as usual).
+	Answer Answer
 }
 
-// ServeHTTP keeps the request and answers 200.
+// ServeHTTP keeps the request and answers 200, or Answer.
 func (s *ServiceFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.record(r)
+	if s.Answer.write(w) {
+		return
+	}
 	writeJSON(w, http.StatusOK, userAnna)
 }
 
