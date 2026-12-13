@@ -4,6 +4,7 @@
 package throttle
 
 import (
+	"math"
 	"strings"
 	"sync"
 	"time"
@@ -71,10 +72,40 @@ func (l *Limiter) Allowed(name, addr string) bool {
 	return l.countRecent(l.byName[nameKey(name, addr)]) < l.limits.PerName && l.countRecent(l.byAddress[addr]) < l.limits.PerAddress
 }
 
-// RetryAfter is the number of whole seconds until a login of the name from the address is allowed again; 0 while
-// it is allowed. Not yet implemented (015 phase 3): it tells no wait, as before.
-func (l *Limiter) RetryAfter(_, _ string) int {
-	return 0
+// RetryAfter is the number of seconds until a login of the name from the address is allowed again, rounded up and at
+// least 1; 0 while it is allowed. Locked by name and by address, the later end counts.
+func (l *Limiter) RetryAfter(name, addr string) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.now()
+	end := later(l.lockEnd(l.byName[nameKey(name, addr)], l.limits.PerName), l.lockEnd(l.byAddress[addr], l.limits.PerAddress))
+	if !end.After(now) {
+		return 0
+	}
+	return max(1, int(math.Ceil(end.Sub(now).Seconds())))
+}
+
+// lockEnd is when the attempts fall below the limit: the attempt that has to leave the window last, plus the window;
+// the zero time while they are below it. The attempts are in the order they were counted.
+func (l *Limiter) lockEnd(attempts []time.Time, limit int) time.Time {
+	now := l.now()
+	var recent []time.Time
+	for _, t := range attempts {
+		if now.Sub(t) < l.limits.Window {
+			recent = append(recent, t)
+		}
+	}
+	if len(recent) < limit {
+		return time.Time{}
+	}
+	return recent[len(recent)-limit].Add(l.limits.Window)
+}
+
+func later(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
 }
 
 // Failure counts a failed attempt.

@@ -83,6 +83,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	known := err == nil
 	if !h.Brake.Allowed(req.Name, addr) {
 		web.Event(ctx, h.Logger, Event, user.ID, web.ResultLocked)
+		web.RetryAfter(w, h.Brake.RetryAfter(req.Name, addr))
 		jsonhttp.Error(w, http.StatusTooManyRequests, "too_many_attempts")
 		return
 	}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"reflect"
+	"strconv"
 	"strings"
 
 	"github.com/ingogascher/go-service-kit/jsonhttp"
@@ -49,4 +50,10 @@ func fieldNames(t reflect.Type) map[string]bool {
 		names[name] = true
 	}
 	return names
+}
+
+// RetryAfter sets the header Retry-After to the seconds of a refusal by the login brake.
+// A lock that ended between the refusal and this call still tells 1.
+func RetryAfter(w http.ResponseWriter, seconds int) {
+	w.Header().Set("Retry-After", strconv.Itoa(max(1, seconds)))
 }
