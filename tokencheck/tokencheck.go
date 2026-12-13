@@ -301,9 +301,13 @@ type Route struct {
 	Handler http.Handler
 }
 
-// Register registers the routes on mux, each with roles behind RequireRoles(v, roles...), a public one without. A
-// route table that is open or contradictory is an error naming the route: the service does not start.
+// Register registers the routes on mux, each with roles behind RequireRoles(v, roles...), a public one without. A role
+// set of the verifier that is not valid (CheckRoles) or a route table that is open or contradictory is an error naming
+// the role or the route: the service does not start.
 func Register(mux *http.ServeMux, v *Verifier, routes []Route) error {
+	if err := CheckRoles(v.cfg.Roles); err != nil {
+		return err
+	}
 	if err := checkTable(routes, v.cfg.RoleSet()); err != nil {
 		return err
 	}

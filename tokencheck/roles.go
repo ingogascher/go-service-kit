@@ -32,12 +32,6 @@ func (c Config) RoleSet() []Role {
 	return c.Roles
 }
 
-// Validate checks the configuration: every role of the set is a role name (a–z, 0–9 and "_", starting with a letter)
-// and none twice.
-func (c Config) Validate() error {
-	return CheckRoles(c.Roles)
-}
-
 // CheckRoles checks a role set: every name is a role name, none twice; the error names the name.
 func CheckRoles(roles []Role) error {
 	seen := make(map[Role]bool, len(roles))

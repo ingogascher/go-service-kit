@@ -2,6 +2,7 @@ package unit
 
 import (
 	"errors"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -67,7 +68,9 @@ func TestTC012_015_RoleSetDefaultAndRefusal(t *testing.T) {
 				check, set = cfg.Validate, func() []tokencheck.Role { return tc.roles }
 			case "service":
 				cfg := tokencheck.Config{Issuer: "auth-service", Roles: tc.roles}
-				check, set = cfg.Validate, cfg.RoleSet
+				v := tokencheck.NewVerifier(nil, cfg)
+				check = func() error { return tokencheck.Register(http.NewServeMux(), v, nil) }
+				set = cfg.RoleSet
 			}
 
 			// when: the configuration is checked
