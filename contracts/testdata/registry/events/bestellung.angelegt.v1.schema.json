@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "events/bestellung.angelegt.v1.schema.json",
+  "title": "bestellung.angelegt.v1",
+  "type": "object",
+  "required": ["bestellung_id"],
+  "additionalProperties": false,
+  "properties": { "bestellung_id": { "type": "string", "format": "uuid" } }
+}

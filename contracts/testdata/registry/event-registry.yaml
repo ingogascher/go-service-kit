@@ -1,0 +1,6 @@
+# Registry der Events eines Projekts (Registry-Fixture 012): je Event genau ein Absender und seine Empfänger.
+# Dieser Kommentar bleibt beim Schreiben der Events des Moduls erhalten.
+events:
+  bestellung.angelegt.v1:
+    publisher: shop
+    consumers: [lager]   # das Lager reserviert die Ware
