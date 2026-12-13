@@ -89,7 +89,7 @@ func (g *Gateway) Handler() http.Handler {
 	for _, route := range g.routes {
 		mux.Handle(route.Method+" "+route.Path, g.routeHandler(route))
 	}
-	return observability.Middleware(g.logger, mux)
+	return observability.Middleware(g.logger, securityHeaders(mux))
 }
 
 // LoadKeys fetches the public keys of the auth service now.
