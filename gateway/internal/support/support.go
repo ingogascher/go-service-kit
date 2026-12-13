@@ -5,6 +5,7 @@ package support
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -258,7 +259,7 @@ func (s *Setup) Do(r *http.Request) *httptest.ResponseRecorder {
 // Request builds a request; a token goes into the cookie; state-changing requests carry the project address as
 // origin unless the caller changes it.
 func Request(method, path, token string, body io.Reader) *http.Request {
-	r := httptest.NewRequest(method, path, body)
+	r := httptest.NewRequestWithContext(context.Background(), method, path, body)
 	if token != "" {
 		tokencheck.AddCookie(r, token)
 	}
