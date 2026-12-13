@@ -35,7 +35,8 @@ Jeder Punkt hat eine Vorgabe; ein Fehler in der Angabe hält die Komponente beim
 ### Routentabelle (`gateway.Project.Routes`, `[]tokencheck.Route`)
 - Ein Weg ist öffentlich (`Public: true`, ohne Token-Prüfung) oder nennt Rollen; ohne Angabe, mit beidem, mit einer
   Rolle außerhalb des Sets oder doppelt: `Register` gibt einen Fehler mit dem Weg, der Service startet nicht.
-- Gateway: doppelter Weg (Methode und Pfad) oder ein Ziel-Service ohne gültige Adresse (`<NAME>_URL`) hält den Start an.
+- Gateway: ein Weg ohne Methode, Pfad oder Ziel-Service, ein doppelter Weg (Methode und Pfad) oder ein Ziel-Service
+  ohne gültige Adresse mit Host (`<NAME>_URL`) hält den Start an; die Meldung nennt den Weg bzw. den Service.
 
 ### Eigene Passwortregel (`auth.Options.PasswordRule`)
 - **Vorgabe:** keine; es gelten nur die Passwortregeln (12–128 Zeichen, nicht gleich dem Namen).

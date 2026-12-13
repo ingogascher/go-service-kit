@@ -24,15 +24,18 @@ func (c Config) Validate() error {
 	return nil
 }
 
-// check checks the configuration and the route table: no route twice (method and path), every upstream with a valid
-// address. The error names the route or the upstream service.
+// check checks the configuration and the route table: every route with method, path and upstream, no route twice
+// (method and path), every upstream with a valid address. The error names the route or the upstream service.
 func check(cfg Config, routes []Route) error {
 	if err := cfg.Validate(); err != nil {
 		return err
 	}
 	seen := make(map[string]bool, len(routes))
-	for _, r := range routes {
+	for i, r := range routes {
 		key := r.Method + " " + r.Path
+		if r.Method == "" || r.Path == "" || r.Upstream == "" {
+			return fmt.Errorf("gateway: route %d (%s -> %q) needs method, path and upstream", i+1, key, r.Upstream)
+		}
 		if seen[key] {
 			return fmt.Errorf("gateway: route %s twice in the route table", key)
 		}
@@ -46,13 +49,13 @@ func check(cfg Config, routes []Route) error {
 	return checkUpstream(cfg, UpstreamAuth)
 }
 
-// checkUpstream checks that the upstream service has an http(s) address.
+// checkUpstream checks that the upstream service has an http(s) address with a host.
 func checkUpstream(cfg Config, name string) error {
 	u := cfg.Upstreams[name]
 	if u == nil {
 		return fmt.Errorf("gateway: upstream %s has no address (%s)", name, UpstreamVariable(name))
 	}
-	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+	if (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
 		return fmt.Errorf("gateway: upstream %s: not an http(s) address: %q (%s)", name, u.String(), UpstreamVariable(name))
 	}
 	return nil

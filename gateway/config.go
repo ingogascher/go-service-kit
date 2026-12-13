@@ -28,7 +28,7 @@ func LoadConfig(getenv func(string) string, upstreams ...string) (Config, error)
 		variable := UpstreamVariable(name)
 		raw := orDefault(getenv(variable), "http://"+name+":8080")
 		u, err := url.Parse(raw)
-		if err != nil || u.Scheme == "" || u.Host == "" {
+		if err != nil || u.Scheme == "" || u.Hostname() == "" {
 			errs = append(errs, fmt.Errorf("%s: not a URL: %q", variable, raw))
 			continue
 		}
