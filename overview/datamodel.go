@@ -19,6 +19,9 @@ import (
 // data model.
 const migrationBookkeeping = "schema_migrations"
 
+// moduleBookkeeping is the table of the module's migrations (auth service from the module); not part of the model either.
+const moduleBookkeeping = "go_service_kit_migrations"
+
 // checksumLine marks the checksum of the migrations in the data model page; the check compares it without database.
 var checksumLine = regexp.MustCompile(`<!-- Prüfsumme der Migrationen: ([0-9a-f]+) -->`)
 
@@ -113,7 +116,7 @@ func erDiagram(schemaFile string) (mermaid.ERDiagram, error) {
 	var d mermaid.ERDiagram
 	for _, t := range s.Tables {
 		name := tableName(t.Name)
-		if name == migrationBookkeeping {
+		if name == migrationBookkeeping || name == moduleBookkeeping {
 			continue
 		}
 		keys := map[string][]string{}

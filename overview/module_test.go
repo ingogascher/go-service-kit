@@ -172,7 +172,7 @@ func proxyVersion(t *testing.T, proxy, version string, change func(dir string)) 
 func useVersion(t *testing.T, root, version string) {
 	t.Helper()
 	write(t, root, "go.mod", "module authsvc\n\ngo 1.27.5\n\nrequire "+kitPath+" "+version+"\n")
-	cmd := exec.Command("go", "mod", "download", kitPath+"@"+version)
+	cmd := exec.Command("go", "mod", "download", kitPath+"@"+version) //nolint:gosec,noctx // G204: the fixture module of the test
 	cmd.Dir = root
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("given: go mod download: %v\n%s", err, out)

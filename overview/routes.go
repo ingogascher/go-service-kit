@@ -93,7 +93,7 @@ func isRouteList(lit *ast.CompositeLit, imports map[string]string) bool {
 		return false
 	}
 	x, ok := sel.X.(*ast.Ident)
-	return ok && imports[x.Name] == "bausteine/tokencheck"
+	return ok && isTokencheck(imports[x.Name])
 }
 
 // definitions are the variables defined in a part of the code: how often each name is defined (declared, assigned,

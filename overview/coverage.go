@@ -102,7 +102,7 @@ func addProfile(rows map[string]*coverageRow, profile string) error {
 
 // coverageName is the row a file of a profile counts for.
 func coverageName(file string) string {
-	if strings.HasPrefix(file, "bausteine/") {
+	if strings.HasPrefix(file, "bausteine/") || strings.HasPrefix(file, ModulePath+"/") {
 		return coverageBlocks
 	}
 	if _, rest, ok := strings.Cut(file, "/internal/features/"); ok {

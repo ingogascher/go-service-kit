@@ -27,6 +27,7 @@ type serviceModel struct {
 	migrations    migrations
 	tables        []string
 	tests         []testRef
+	source        fs.FS // where the service was read: the repository, or the view of an auth service from the module
 }
 
 // sliceModel is a slice under internal/features/.
@@ -46,10 +47,20 @@ type dataObject struct {
 }
 
 // readService reads the model of the Go service at the root.
-func readService(fsys fs.FS) (serviceModel, error) {
+// An auth service from the module (its command imports the auth part) is read from the module version it builds with.
+func readService(fsys fs.FS, root string) (serviceModel, error) {
 	name := commandName(fsys)
 	s := serviceModel{name: name, purpose: sentence(packageComment(fsys, "cmd/"+name))}
 	module := modulePath(fsys)
+	fromModule := usesModuleAuth(fsys, name)
+	if fromModule {
+		view, err := moduleAuthView(fsys, root, name)
+		if err != nil {
+			return s, err
+		}
+		fsys, module = view, moduleAuth
+	}
+	s.source = fsys
 	internal, err := readPackages(fsys, "internal")
 	if err != nil {
 		return s, err
@@ -60,8 +71,14 @@ func readService(fsys fs.FS) (serviceModel, error) {
 	if err != nil {
 		return s, err
 	}
+	if fromModule {
+		registry = withModuleEvents(registry, name)
+	}
 	for _, e := range eventsOf(registry, name) {
 		e.fields, e.schema = eventFields(fsys, e.name)
+		if !e.schema && fromModule {
+			e.fields, e.schema = eventFields(moduleEventSchemas(), e.name)
+		}
 		s.events = append(s.events, e)
 	}
 	described := descriptions(fsys, name)
@@ -139,11 +156,11 @@ func targetsOf(pkgs []*goPackage) []string {
 			switch {
 			case strings.HasPrefix(imp, "github.com/jackc/pgx"), imp == "database/sql":
 				db = true
-			case imp == "bausteine/messaging" || strings.HasPrefix(imp, "bausteine/messaging/"):
-				broker = true
-			case strings.HasPrefix(imp, "bausteine/"):
-				block, _, _ := strings.Cut(strings.TrimPrefix(imp, "bausteine/"), "/")
-				blocks[block] = true
+			case buildingBlock(imp) == "messaging" && strings.HasPrefix(imp, "bausteine/"):
+				broker = true // projects before the module: the copy of messaging stands for the broker
+			case buildingBlock(imp) != "":
+				broker = broker || buildingBlock(imp) == "messaging"
+				blocks[buildingBlock(imp)] = true
 			}
 		}
 	}

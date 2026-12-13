@@ -99,11 +99,11 @@ func build(root string, kind Kind, src Sources, generating bool) (map[string]str
 	var pages map[string]string
 	switch kind {
 	case Service:
-		s, err := readService(fsys)
+		s, err := readService(fsys, root)
 		if err != nil {
 			return nil, err
 		}
-		model, err := dataModel(fsys, s, src, generating)
+		model, err := dataModel(s.source, s, src, generating)
 		if err != nil {
 			return nil, err
 		}
