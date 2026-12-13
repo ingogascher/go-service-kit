@@ -62,7 +62,7 @@ func (h *Handlers) Create(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	admin, _ := tokencheck.IdentityFrom(ctx)
 	var req createRequest
-	if err := jsonhttp.Decode(r, web.MaxBodyBytes, &req); err != nil {
+	if err := web.Decode(r, &req); err != nil {
 		jsonhttp.Error(w, http.StatusBadRequest, "invalid_request")
 		return
 	}
@@ -115,7 +115,7 @@ func (h *Handlers) ChangeRole(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Role string `json:"role"`
 	}
-	if err := jsonhttp.Decode(r, web.MaxBodyBytes, &req); err != nil {
+	if err := web.Decode(r, &req); err != nil {
 		jsonhttp.Error(w, http.StatusBadRequest, "invalid_request")
 		return
 	}
@@ -124,20 +124,20 @@ func (h *Handlers) ChangeRole(w http.ResponseWriter, r *http.Request) {
 		h.reject(w, r, EventRoleChanged, http.StatusUnprocessableEntity, "invalid_user", "invalid_role")
 		return
 	}
-	u, err := h.Users.SetRole(r.Context(), r.PathValue("id"), role)
-	h.answer(w, r, EventRoleChanged, u, err)
+	u, changed, err := h.Users.SetRole(r.Context(), r.PathValue("id"), role)
+	h.answerChange(w, r, EventRoleChanged, u, changed, err)
 }
 
 // Deactivate answers POST /auth/users/{id}/deactivate.
 func (h *Handlers) Deactivate(w http.ResponseWriter, r *http.Request) {
-	u, err := h.Users.SetActive(r.Context(), r.PathValue("id"), false)
-	h.answer(w, r, EventDeactivated, u, err)
+	u, changed, err := h.Users.SetActive(r.Context(), r.PathValue("id"), false)
+	h.answerChange(w, r, EventDeactivated, u, changed, err)
 }
 
 // Reactivate answers POST /auth/users/{id}/reactivate.
 func (h *Handlers) Reactivate(w http.ResponseWriter, r *http.Request) {
-	u, err := h.Users.SetActive(r.Context(), r.PathValue("id"), true)
-	h.answer(w, r, EventReactivated, u, err)
+	u, changed, err := h.Users.SetActive(r.Context(), r.PathValue("id"), true)
+	h.answerChange(w, r, EventReactivated, u, changed, err)
 }
 
 // ResetPassword answers POST /auth/users/{id}/password.
@@ -146,7 +146,7 @@ func (h *Handlers) ResetPassword(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Password string `json:"password"`
 	}
-	if err := jsonhttp.Decode(r, web.MaxBodyBytes, &req); err != nil {
+	if err := web.Decode(r, &req); err != nil {
 		jsonhttp.Error(w, http.StatusBadRequest, "invalid_request")
 		return
 	}
@@ -166,6 +166,16 @@ func (h *Handlers) ResetPassword(w http.ResponseWriter, r *http.Request) {
 	}
 	u, err := h.Users.SetPassword(ctx, target.ID, hash, "")
 	h.answer(w, r, EventPasswordReset, u, err)
+}
+
+// answerChange is answer for a change that may find nothing to change: a call without change answers 200 with the
+// user and writes no log line.
+func (h *Handlers) answerChange(w http.ResponseWriter, r *http.Request, event string, u users.User, changed bool, err error) {
+	if err == nil && !changed {
+		jsonhttp.Write(w, http.StatusOK, web.UserOf(u))
+		return
+	}
+	h.answer(w, r, event, u, err)
 }
 
 // answer writes the result of a change of the user in the path and logs it.

@@ -150,27 +150,35 @@ func nameTaken(err error) bool {
 	return errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == nameIndex
 }
 
+// errUnchanged: the user already is as the change wants (a call without change); nothing is written.
+var errUnchanged = errors.New("users: unchanged")
+
 // change runs f on the locked target user within a transaction; f gets the number of other active admins.
 func (s *Store) change(ctx context.Context, id string, f func(tx pgx.Tx, u User, otherAdmins int) error) (User, error) {
-	return s.lockedChange(ctx, id, f, func(context.Context, pgx.Tx, User) error { return nil })
-}
-
-// changeRecorded is change that also stores the changed user as ChangedEvent in the same transaction.
-func (s *Store) changeRecorded(ctx context.Context, id, kind string, f func(tx pgx.Tx, u User, otherAdmins int) error) (User, error) {
-	u, err := s.lockedChange(ctx, id, f, func(ctx context.Context, tx pgx.Tx, u User) error { return s.recordChange(ctx, tx, u, kind) })
-	if err == nil {
-		s.sent()
-	}
+	u, _, err := s.lockedChange(ctx, id, f, func(context.Context, pgx.Tx, User) error { return nil })
 	return u, err
 }
 
-// lockedChange runs f on the locked target user and then after on the changed user, both in one transaction.
+// changeRecorded is change that also stores the changed user as ChangedEvent in the same transaction; a call without
+// change (f returns errUnchanged) stores nothing, calls no hook and tells changed false.
+func (s *Store) changeRecorded(ctx context.Context, id, kind string, f func(tx pgx.Tx, u User, otherAdmins int) error) (User, bool, error) {
+	u, changed, err := s.lockedChange(ctx, id, f, func(ctx context.Context, tx pgx.Tx, u User) error { return s.recordChange(ctx, tx, u, kind) })
+	if err == nil && changed {
+		s.sent()
+	}
+	return u, changed, err
+}
+
+// lockedChange runs f on the locked target user and then after on the changed user, both in one transaction, and
+// tells whether f changed the user. When f returns errUnchanged, after does not run and the user is returned as it is.
+// A second change of the same user waits for the lock and then sees the first one.
 func (s *Store) lockedChange(ctx context.Context, id string, f func(tx pgx.Tx, u User, otherAdmins int) error,
-	after func(ctx context.Context, tx pgx.Tx, u User) error) (User, error) {
+	after func(ctx context.Context, tx pgx.Tx, u User) error) (User, bool, error) {
 	if !validID(id) {
-		return User{}, ErrNotFound
+		return User{}, false, ErrNotFound
 	}
 	var result User
+	changed := true
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		// Lock the admins first, so two changes cannot each leave the other as last admin.
 		if _, err := tx.Exec(ctx, ActiveAdminsQuery); err != nil {
@@ -184,7 +192,10 @@ func (s *Store) lockedChange(ctx context.Context, id string, f func(tx pgx.Tx, u
 		if err := tx.QueryRow(ctx, "SELECT count(*) FROM users WHERE role = 'admin' AND active AND id <> $1", id).Scan(&others); err != nil {
 			return err
 		}
-		if err := f(tx, u, others); err != nil {
+		if err := f(tx, u, others); errors.Is(err, errUnchanged) {
+			result, changed = u, false
+			return nil
+		} else if err != nil {
 			return err
 		}
 		result, err = scanUser(tx.QueryRow(ctx, "SELECT "+userColumns+" FROM users WHERE id = $1", id))
@@ -193,7 +204,7 @@ func (s *Store) lockedChange(ctx context.Context, id string, f func(tx pgx.Tx, u
 		}
 		return after(ctx, tx, result)
 	})
-	return result, err
+	return result, changed, err
 }
 
 // lastAdmin tells whether u is an active admin and no other active admin exists.
@@ -201,9 +212,13 @@ func lastAdmin(u User, others int) bool {
 	return u.Role == tokencheck.RoleAdmin && u.Active && others == 0
 }
 
-// SetRole changes the role; the sessions stay open (the next renewal carries the new role).
-func (s *Store) SetRole(ctx context.Context, id string, role tokencheck.Role) (User, error) {
+// SetRole changes the role; the sessions stay open (the next renewal carries the new role). changed is false when the
+// user already has the role: nothing is written, no hook, no event.
+func (s *Store) SetRole(ctx context.Context, id string, role tokencheck.Role) (User, bool, error) {
 	return s.changeRecorded(ctx, id, ChangeRole, func(tx pgx.Tx, u User, others int) error {
+		if u.Role == role {
+			return errUnchanged
+		}
 		if role != tokencheck.RoleAdmin && lastAdmin(u, others) {
 			return ErrLastAdmin
 		}
@@ -212,13 +227,17 @@ func (s *Store) SetRole(ctx context.Context, id string, role tokencheck.Role) (U
 	})
 }
 
-// SetActive activates or deactivates; deactivating ends every session of the user.
-func (s *Store) SetActive(ctx context.Context, id string, active bool) (User, error) {
+// SetActive activates or deactivates; deactivating ends every session of the user. changed is false when the user
+// already is in that state: nothing is written, no hook, no event.
+func (s *Store) SetActive(ctx context.Context, id string, active bool) (User, bool, error) {
 	kind := ChangeDeactivated
 	if active {
 		kind = ChangeReactivated
 	}
 	return s.changeRecorded(ctx, id, kind, func(tx pgx.Tx, u User, others int) error {
+		if u.Active == active {
+			return errUnchanged
+		}
 		if !active && lastAdmin(u, others) {
 			return ErrLastAdmin
 		}
