@@ -1,0 +1,250 @@
+// Package users stores the users and their sessions in the database of the auth service. Names are unique regardless
+// of case; the last active admin can neither be deactivated nor lose the admin role.
+package users
+
+import (
+	"context"
+	"errors"
+	"regexp"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/ingogascher/go-service-kit/tokencheck"
+)
+
+// User is a stored user.
+type User struct {
+	ID           string
+	Name         string
+	Role         tokencheck.Role
+	Active       bool
+	PasswordHash string
+}
+
+// Errors of the store.
+var (
+	ErrNotFound    = errors.New("users: not found")
+	ErrNameTaken   = errors.New("users: name taken")
+	ErrLastAdmin   = errors.New("users: last active admin")
+	ErrInvalidName = errors.New("invalid_name: a user name has 1 to 64 characters from a-z, A-Z, 0-9 and . _ - @ +")
+)
+
+// Store is the database of users and sessions. Every change of a user (create, role, deactivate, reactivate) stores
+// ChangedEvent in its transaction.
+type Store struct {
+	pool   *pgxpool.Pool
+	outbox Outbox
+}
+
+// NewStore returns the store on the pool; every change of a user stores its event in the outbox (S-024).
+func NewStore(pool *pgxpool.Pool, outbox Outbox) *Store { return &Store{pool: pool, outbox: outbox} }
+
+// CheckName checks the rule for user names (1 to 64 characters from a-z, A-Z, 0-9 and . _ - @ +); a violation is
+// ErrInvalidName.
+func CheckName(name string) error {
+	if !namePattern.MatchString(name) {
+		return ErrInvalidName
+	}
+	return nil
+}
+
+// namePattern is the rule for user names: ASCII only (no spaces, control or format characters, no look-alikes), so
+// characters and bytes count the same.
+var namePattern = regexp.MustCompile(`^[A-Za-z0-9._@+-]{1,64}$`)
+
+var uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
+// validID tells whether id can be a key; anything else is never found.
+func validID(id string) bool { return uuidPattern.MatchString(id) }
+
+const userColumns = "id::text, name, role, active, password_hash"
+
+// ActiveAdminsQuery locks the active admins (in the order of their ID, so concurrent changes wait for each other).
+const ActiveAdminsQuery = "SELECT id FROM users WHERE role = 'admin' AND active ORDER BY id FOR UPDATE"
+
+func scanUser(row pgx.Row) (User, error) {
+	var u User
+	var role string
+	err := row.Scan(&u.ID, &u.Name, &role, &u.Active, &u.PasswordHash)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return User{}, ErrNotFound
+	}
+	u.Role = tokencheck.Role(role)
+	return u, err
+}
+
+// Count is the number of users.
+func (s *Store) Count(ctx context.Context) (int, error) {
+	var n int
+	err := s.pool.QueryRow(ctx, "SELECT count(*) FROM users").Scan(&n)
+	return n, err
+}
+
+// ByName finds a user by name regardless of case.
+func (s *Store) ByName(ctx context.Context, name string) (User, error) {
+	return scanUser(s.pool.QueryRow(ctx, "SELECT "+userColumns+" FROM users WHERE lower(name) = lower($1)", name))
+}
+
+// ByID finds a user by ID.
+func (s *Store) ByID(ctx context.Context, id string) (User, error) {
+	if !validID(id) {
+		return User{}, ErrNotFound
+	}
+	return scanUser(s.pool.QueryRow(ctx, "SELECT "+userColumns+" FROM users WHERE id = $1", id))
+}
+
+// List returns all users by name, without their password hashes.
+func (s *Store) List(ctx context.Context) ([]User, error) {
+	rows, err := s.pool.Query(ctx, "SELECT id::text, name, role, active FROM users ORDER BY lower(name)")
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (User, error) {
+		var u User
+		var role string
+		err := row.Scan(&u.ID, &u.Name, &role, &u.Active)
+		u.Role = tokencheck.Role(role)
+		return u, err
+	})
+}
+
+// Create stores a new active user.
+func (s *Store) Create(ctx context.Context, name string, role tokencheck.Role, hash string) (User, error) {
+	var u User
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var err error
+		u, err = scanUser(tx.QueryRow(ctx,
+			"INSERT INTO users (name, role, password_hash) VALUES ($1, $2, $3) RETURNING "+userColumns, name, string(role), hash))
+		if err != nil {
+			return err
+		}
+		return s.recordChange(ctx, tx, u)
+	})
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		return User{}, ErrNameTaken
+	}
+	if err != nil {
+		return User{}, err
+	}
+	s.sent()
+	return u, nil
+}
+
+// change runs f on the locked target user within a transaction; f gets the number of other active admins.
+func (s *Store) change(ctx context.Context, id string, f func(tx pgx.Tx, u User, otherAdmins int) error) (User, error) {
+	return s.lockedChange(ctx, id, f, func(context.Context, pgx.Tx, User) error { return nil })
+}
+
+// changeRecorded is change that also stores the changed user as ChangedEvent in the same transaction.
+func (s *Store) changeRecorded(ctx context.Context, id string, f func(tx pgx.Tx, u User, otherAdmins int) error) (User, error) {
+	u, err := s.lockedChange(ctx, id, f, s.recordChange)
+	if err == nil {
+		s.sent()
+	}
+	return u, err
+}
+
+// lockedChange runs f on the locked target user and then after on the changed user, both in one transaction.
+func (s *Store) lockedChange(ctx context.Context, id string, f func(tx pgx.Tx, u User, otherAdmins int) error,
+	after func(ctx context.Context, tx pgx.Tx, u User) error) (User, error) {
+	if !validID(id) {
+		return User{}, ErrNotFound
+	}
+	var result User
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		// Lock the admins first, so two changes cannot each leave the other as last admin.
+		if _, err := tx.Exec(ctx, ActiveAdminsQuery); err != nil {
+			return err
+		}
+		u, err := scanUser(tx.QueryRow(ctx, "SELECT "+userColumns+" FROM users WHERE id = $1 FOR UPDATE", id))
+		if err != nil {
+			return err
+		}
+		var others int
+		if err := tx.QueryRow(ctx, "SELECT count(*) FROM users WHERE role = 'admin' AND active AND id <> $1", id).Scan(&others); err != nil {
+			return err
+		}
+		if err := f(tx, u, others); err != nil {
+			return err
+		}
+		result, err = scanUser(tx.QueryRow(ctx, "SELECT "+userColumns+" FROM users WHERE id = $1", id))
+		if err != nil {
+			return err
+		}
+		return after(ctx, tx, result)
+	})
+	return result, err
+}
+
+// lastAdmin tells whether u is an active admin and no other active admin exists.
+func lastAdmin(u User, others int) bool {
+	return u.Role == tokencheck.RoleAdmin && u.Active && others == 0
+}
+
+// SetRole changes the role; the sessions stay open (the next renewal carries the new role).
+func (s *Store) SetRole(ctx context.Context, id string, role tokencheck.Role) (User, error) {
+	return s.changeRecorded(ctx, id, func(tx pgx.Tx, u User, others int) error {
+		if role != tokencheck.RoleAdmin && lastAdmin(u, others) {
+			return ErrLastAdmin
+		}
+		_, err := tx.Exec(ctx, "UPDATE users SET role = $2, updated_at = now() WHERE id = $1", id, string(role))
+		return err
+	})
+}
+
+// SetActive activates or deactivates; deactivating ends every session of the user.
+func (s *Store) SetActive(ctx context.Context, id string, active bool) (User, error) {
+	return s.changeRecorded(ctx, id, func(tx pgx.Tx, u User, others int) error {
+		if !active && lastAdmin(u, others) {
+			return ErrLastAdmin
+		}
+		if _, err := tx.Exec(ctx, "UPDATE users SET active = $2, updated_at = now() WHERE id = $1", id, active); err != nil {
+			return err
+		}
+		if active {
+			return nil
+		}
+		return endSessions(ctx, tx, id, "")
+	})
+}
+
+// SetPassword stores a new hash and ends every session of the user except keep ("" none).
+func (s *Store) SetPassword(ctx context.Context, id, hash, keep string) (User, error) {
+	return s.change(ctx, id, func(tx pgx.Tx, _ User, _ int) error {
+		if _, err := tx.Exec(ctx, "UPDATE users SET password_hash = $2, updated_at = now() WHERE id = $1", id, hash); err != nil {
+			return err
+		}
+		return endSessions(ctx, tx, id, keep)
+	})
+}
+
+func endSessions(ctx context.Context, tx pgx.Tx, userID, keep string) error {
+	if keep != "" && validID(keep) {
+		_, err := tx.Exec(ctx, "UPDATE sessions SET ended_at = now() WHERE user_id = $1 AND ended_at IS NULL AND id <> $2", userID, keep)
+		return err
+	}
+	_, err := tx.Exec(ctx, "UPDATE sessions SET ended_at = now() WHERE user_id = $1 AND ended_at IS NULL", userID)
+	return err
+}
+
+// OpenSession starts a session of the user and returns its ID.
+func (s *Store) OpenSession(ctx context.Context, userID string) (string, error) {
+	var id string
+	err := s.pool.QueryRow(ctx, "INSERT INTO sessions (user_id) VALUES ($1) RETURNING id::text", userID).Scan(&id)
+	return id, err
+}
+
+// EndSession ends the session if it belongs to the user; an ended or unknown session is no error.
+func (s *Store) EndSession(ctx context.Context, sessionID, userID string) error {
+	if !validID(sessionID) || !validID(userID) {
+		return nil
+	}
+	_, err := s.pool.Exec(ctx, "UPDATE sessions SET ended_at = now() WHERE id = $1 AND user_id = $2 AND ended_at IS NULL", sessionID, userID)
+	return err
+}
+
+// Pool is the database pool of the store (for the queries a feature owns).
+func (s *Store) Pool() *pgxpool.Pool { return s.pool }

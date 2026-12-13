@@ -1,0 +1,14 @@
+# gitleaks (Gate-Schritt `secrets`): die Standardregeln, ausgenommen genau die bekannten Testpasswörter der
+# Standard-Benutzer (tokencheck/tokentest) und der Testdaten — keine echten Geheimnisse. Ausgenommen wird
+# der Wert, nicht der Pfad: ein anderes Geheimnis in Tests oder Test-Hilfsmitteln meldet gitleaks weiter.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Testdaten: Passwörter der Standard-Benutzer und der Testfälle"
+regexTarget = "secret"
+regexes = [
+  '''^(admin|anna|gast|bernd|carla|chefin|zorro)-(neu-)?geheim-202[67]$''',
+  '''^(clara|dora)-start-2026$''',
+  '''^inhalt-geheim-4711$''',  # Inhalt eines Test-Events, das in keiner Logzeile stehen darf (008 TC-012, TC-013)
+]

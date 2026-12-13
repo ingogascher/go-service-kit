@@ -1,0 +1,41 @@
+{
+  "name": "shop",
+  "tables": [
+    {
+      "name": "public.schema_migrations",
+      "type": "BASE TABLE",
+      "columns": [
+        { "name": "version", "type": "integer", "nullable": false }
+      ],
+      "constraints": [
+        { "name": "schema_migrations_pkey", "type": "PRIMARY KEY", "def": "PRIMARY KEY (version)", "table": "public.schema_migrations", "columns": ["version"] }
+      ]
+    },
+    {
+      "name": "public.users",
+      "type": "BASE TABLE",
+      "columns": [
+        { "name": "id", "type": "uuid", "nullable": false },
+        { "name": "name", "type": "text", "nullable": false }
+      ],
+      "constraints": [
+        { "name": "users_pkey", "type": "PRIMARY KEY", "def": "PRIMARY KEY (id)", "table": "public.users", "columns": ["id"] }
+      ]
+    },
+    {
+      "name": "public.sessions",
+      "type": "BASE TABLE",
+      "columns": [
+        { "name": "id", "type": "uuid", "nullable": false },
+        { "name": "user_id", "type": "uuid", "nullable": false }
+      ],
+      "constraints": [
+        { "name": "sessions_pkey", "type": "PRIMARY KEY", "def": "PRIMARY KEY (id)", "table": "public.sessions", "columns": ["id"] },
+        { "name": "sessions_user_id_fkey", "type": "FOREIGN KEY", "def": "FOREIGN KEY (user_id) REFERENCES users(id)", "table": "public.sessions", "columns": ["user_id"], "referenced_table": "public.users", "referenced_columns": ["id"] }
+      ]
+    }
+  ],
+  "relations": [
+    { "table": "public.sessions", "columns": ["user_id"], "parent_table": "public.users", "parent_columns": ["id"], "cardinality": "zero_or_more", "parent_cardinality": "exactly_one", "def": "FOREIGN KEY (user_id) REFERENCES users(id)" }
+  ]
+}

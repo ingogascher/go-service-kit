@@ -1,0 +1,92 @@
+// Package gateway is the public entrance of the project: it forwards only the routes of its route list, lets a request
+// through to a service only with a valid token in the cookie (renewing an expired one within the idle timeout at the
+// auth service), checks the origin of state-changing requests and limits the body size. It authenticates; the
+// services authorize (ADR "Gateway authenticates, services authorize").
+package gateway
+
+import (
+	"context"
+	"log/slog"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"time"
+
+	"github.com/ingogascher/go-service-kit/clientaddr"
+	"github.com/ingogascher/go-service-kit/jsonhttp"
+	"github.com/ingogascher/go-service-kit/observability"
+	"github.com/ingogascher/go-service-kit/tokencheck"
+)
+
+// Names of the upstream services in the route list and the configuration.
+const (
+	UpstreamAuth    = "auth-service"
+	UpstreamExample = "beispiel-service"
+)
+
+// Config of the gateway.
+type Config struct {
+	// ProjectURL is the public address of the project (scheme://host[:port]); origin check and Secure follow it.
+	ProjectURL *url.URL
+	// Upstreams maps the service names of the route list to their internal base URLs.
+	Upstreams map[string]*url.URL
+	// Issuer of the tokens.
+	Issuer string
+	// IdleTimeout: an expired token is renewed if it expired at most this long ago.
+	IdleTimeout time.Duration
+	// MaxBodyBytes is the largest accepted request body.
+	MaxBodyBytes int64
+	// TrustedProxies whose X-Forwarded-For counts (addresses or names).
+	TrustedProxies []string
+	// KeyRefreshInterval: the public keys are fetched again at the latest after this.
+	KeyRefreshInterval time.Duration
+	// Now is the clock (default time.Now).
+	Now func() time.Time
+}
+
+// Gateway is the configured entrance.
+type Gateway struct {
+	cfg      Config
+	logger   *slog.Logger
+	verifier *tokencheck.Verifier
+	client   *http.Client
+	clients  clientaddr.Resolver
+	cookies  tokencheck.Cookies
+	proxies  map[string]*httputil.ReverseProxy
+}
+
+// New builds the gateway; it fetches no key yet (LoadKeys).
+func New(cfg Config, logger *slog.Logger) *Gateway {
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	client := &http.Client{Transport: observability.Transport(nil), Timeout: 10 * time.Second}
+	jwks := tokencheck.JWKSSource{URL: cfg.Upstreams[UpstreamAuth].JoinPath("/.well-known/jwks.json").String(), Client: client}
+	g := &Gateway{
+		cfg:      cfg,
+		logger:   logger,
+		verifier: tokencheck.NewVerifier(jwks, tokencheck.Config{Issuer: cfg.Issuer, RefreshInterval: cfg.KeyRefreshInterval, Now: cfg.Now}),
+		client:   client,
+		clients:  clientaddr.Resolver{TrustedProxies: cfg.TrustedProxies},
+		cookies:  tokencheck.Cookies{Secure: cfg.ProjectURL.Scheme == "https", IdleTimeout: cfg.IdleTimeout, Now: cfg.Now},
+		proxies:  map[string]*httputil.ReverseProxy{},
+	}
+	for name, target := range cfg.Upstreams {
+		g.proxies[name] = g.reverseProxy(target)
+	}
+	return g
+}
+
+// Handler is the HTTP handler of the gateway.
+func (g *Gateway) Handler() http.Handler {
+	mux := jsonhttp.NewServeMux()
+	for _, route := range Routes {
+		mux.Handle(route.Method+" "+route.Path, g.routeHandler(route))
+	}
+	return observability.Middleware(g.logger, mux)
+}
+
+// LoadKeys fetches the public keys of the auth service now.
+func (g *Gateway) LoadKeys(ctx context.Context) error {
+	return g.verifier.LoadKeys(ctx)
+}

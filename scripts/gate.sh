@@ -1,0 +1,99 @@
+#!/bin/sh
+# Die Gate-Schritte des Modul-Repos, im Dev-Container (Makefile: `scripts/gate.sh <schritt>`, Arbeitsverzeichnis /app).
+#
+#   GATE_CI=1        outdated warnt nur
+#   COVERAGE_MIN=70  Untergrenze der Abdeckung (Prozent)
+set -u
+step=${1:?Schritt fehlt}
+COVERAGE_MIN=${COVERAGE_MIN:-70}
+ROOT=$(pwd)
+COVER="$ROOT/.cover"
+
+# Pakete, deren Tests Datenbank bzw. Broker brauchen (test-integration, test-contract); alle anderen sind Unit-Tests.
+INTEGRATION="./auth/tests/integration/... ./messaging/integration/..."
+CONTRACT="./auth/tests/contract/..."
+
+# test_run <lauf> <go-test-argumente…> — ein Testlauf mit Abdeckung nach .cover/<lauf>/; ein roter hinterlässt
+# .cover/<lauf>.rot, dann baut coverage keine Zahl.
+test_run() {
+    lauf=$1
+    shift
+    rm -rf "${COVER:?}/$lauf" && mkdir -p "$COVER/$lauf"
+    status=0
+    go test -count=1 -cover -coverpkg=./... "$@" -args -test.gocoverdir="$COVER/$lauf" || status=1
+    if [ "$status" -eq 0 ]; then rm -f "$COVER/$lauf.rot"; else : > "$COVER/$lauf.rot"; fi
+    return "$status"
+}
+
+case $step in
+    fmt-check)
+        out=$(gofmt -l .)
+        [ -z "$out" ] || { echo "$out"; echo "nicht formatiert: make format" >&2; exit 1; } ;;
+    lint)
+        # fmt --diff zeigt die Abweichung, endet aber nicht immer mit Exit 1: jede Ausgabe ist ein Befund.
+        status=0
+        out=$(golangci-lint fmt --diff) && [ -z "$out" ] || { echo "$out"; echo "nicht formatiert: make format" >&2; status=1; }
+        golangci-lint run ./... || status=1
+        shellcheck scripts/*.sh || status=1
+        exit "$status" ;;
+    format)
+        golangci-lint fmt ;;
+    typecheck)
+        go build ./... && go vet -tags integration ./... ;;
+    complexity)
+        golangci-lint run --enable-only gocyclo ./... ;;
+    dead-code)
+        golangci-lint run --enable-only unused ./... ;;
+    duplication)
+        golangci-lint run --enable-only dupl ./... ;;
+    policy)
+        scripts/policy.sh ;;
+    systempakete)
+        scripts/pruefe-systempakete.sh "$ROOT" ;;
+    deps-audit)
+        govulncheck ./... ;;
+    secrets)
+        # Arbeitsbaum und die ganze Git-Historie: das Repo ist öffentlich, auch alte Commits sind lesbar.
+        status=0
+        gitleaks dir . --no-banner --redact || status=1
+        if [ -e /gitdir/HEAD ]; then
+            GIT_DIR=/gitdir GIT_WORK_TREE="$ROOT" gitleaks git "$ROOT" --no-banner --redact || status=1
+        else
+            echo "secrets: keine Git-Historie im Dev-Container (/gitdir) — make dev-up" >&2
+            status=1
+        fi
+        exit "$status" ;;
+    outdated)
+        veraltet=$(go list -m -u -f "{{if and (not .Indirect) (not .Main) .Update}}{{.Path}} {{.Version}} -> {{.Update.Version}}{{end}}" all)
+        [ -z "$veraltet" ] && exit 0
+        echo "$veraltet"
+        [ "${GATE_CI:-}" = 1 ] && { echo "Warnung: veraltet (CI)" >&2; exit 0; }
+        exit 1 ;;
+    test-unit)
+        # shellcheck disable=SC2046  # Paketliste
+        test_run unit $(go list ./... | grep -v -e /auth/tests/integration -e /auth/tests/contract -e /messaging/integration) ;;
+    test-integration)
+        # shellcheck disable=SC2086  # Paketliste
+        test_run integration -p 1 -tags integration $INTEGRATION ;;
+    test-contract)
+        # shellcheck disable=SC2086  # Paketliste
+        test_run contract -p 1 $CONTRACT ;;
+    coverage)
+        for rot in "$COVER"/*.rot; do
+            [ -e "$rot" ] || continue
+            echo "coverage: $(basename "$rot" .rot) war rot — keine Abdeckung" >&2
+            exit 1
+        done
+        dirs=""
+        for l in unit integration contract; do
+            [ -d "$COVER/$l" ] && [ -n "$(ls -A "$COVER/$l")" ] && dirs="$dirs${dirs:+,}$COVER/$l"
+        done
+        [ -n "$dirs" ] || { echo "coverage: keine Abdeckungsdaten — erst die Tests" >&2; exit 1; }
+        go tool covdata textfmt -i="$dirs" -o "$COVER/module.out" || exit 1
+        gesamt=$(go tool cover -func="$COVER/module.out" | awk '/^total:/ {sub("%", "", $3); print $3}')
+        echo "== coverage: $gesamt % (Untergrenze $COVERAGE_MIN %)"
+        awk -v g="$gesamt" -v min="$COVERAGE_MIN" 'BEGIN { exit !(g + 0 >= min + 0) }' ;;
+    *)
+        echo "unbekannter Schritt: $step" >&2
+        exit 2 ;;
+esac

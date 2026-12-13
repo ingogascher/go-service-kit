@@ -1,0 +1,4 @@
+events:
+  x.v1:
+    publisher: service-a
+    consumers: [service-b]

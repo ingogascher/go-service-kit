@@ -1,0 +1,194 @@
+// Package usermanagement lets an admin list users, create them (name, role, start password), change their role,
+// deactivate and reactivate them and reset their password. The last active admin can neither be deactivated nor lose
+// the admin role. Deactivating and resetting the password end every session of the user.
+package usermanagement
+
+import (
+	"errors"
+	"log/slog"
+	"net/http"
+
+	"github.com/ingogascher/go-service-kit/jsonhttp"
+	"github.com/ingogascher/go-service-kit/observability"
+	"github.com/ingogascher/go-service-kit/tokencheck"
+
+	"github.com/ingogascher/go-service-kit/auth/internal/shared/passwords"
+	"github.com/ingogascher/go-service-kit/auth/internal/shared/users"
+	"github.com/ingogascher/go-service-kit/auth/internal/shared/web"
+)
+
+// Events of the user management in the log.
+const (
+	EventCreated       = "auth.user_created"
+	EventRoleChanged   = "auth.user_role_changed"
+	EventDeactivated   = "auth.user_deactivated"
+	EventReactivated   = "auth.user_reactivated"
+	EventPasswordReset = "auth.user_password_reset" //nolint:gosec // G101: an event name, no credential
+)
+
+// Handlers answer the routes of the user management (behind tokencheck.RequireRoles for admin).
+type Handlers struct {
+	Users  *users.Store
+	Hasher passwords.Hasher
+	Logger *slog.Logger
+}
+
+// List answers GET /auth/users.
+func (h *Handlers) List(w http.ResponseWriter, r *http.Request) {
+	all, err := h.Users.List(r.Context())
+	if err != nil {
+		h.unavailable(w, r, err)
+		return
+	}
+	out := make([]web.User, 0, len(all))
+	for _, u := range all {
+		out = append(out, web.UserOf(u))
+	}
+	jsonhttp.Write(w, http.StatusOK, map[string][]web.User{"users": out})
+}
+
+type createRequest struct {
+	Name     string `json:"name"`
+	Role     string `json:"role"`
+	Password string `json:"password"`
+}
+
+// Create answers POST /auth/users.
+func (h *Handlers) Create(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	admin, _ := tokencheck.IdentityFrom(ctx)
+	var req createRequest
+	if err := jsonhttp.Decode(r, web.MaxBodyBytes, &req); err != nil {
+		jsonhttp.Error(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+	role, ok := tokencheck.ParseRole(req.Role)
+	reason := ""
+	switch {
+	case users.CheckName(req.Name) != nil:
+		reason = "invalid_name"
+	case !ok:
+		reason = "invalid_role"
+	}
+	if reason == "" {
+		reason = ruleReason(req.Name, req.Password)
+	}
+	if reason != "" {
+		web.Event(ctx, h.Logger, EventCreated, admin.UserID, web.ResultRejected, slog.String("reason", reason))
+		jsonhttp.ErrorWithReason(w, http.StatusUnprocessableEntity, "invalid_user", reason)
+		return
+	}
+	hash, err := h.Hasher.Hash(req.Password)
+	if err != nil {
+		h.unavailable(w, r, err)
+		return
+	}
+	created, err := h.Users.Create(ctx, req.Name, role, hash)
+	if errors.Is(err, users.ErrNameTaken) {
+		web.Event(ctx, h.Logger, EventCreated, admin.UserID, web.ResultRejected, slog.String("reason", "name_taken"))
+		jsonhttp.Error(w, http.StatusConflict, "name_taken")
+		return
+	}
+	if err != nil {
+		h.unavailable(w, r, err)
+		return
+	}
+	web.Event(ctx, h.Logger, EventCreated, admin.UserID, web.ResultSuccess, slog.String("target_user_id", created.ID))
+	jsonhttp.Write(w, http.StatusCreated, web.UserOf(created))
+}
+
+// ruleReason is the violated password rule, "" if none.
+func ruleReason(name, password string) string {
+	var rule *passwords.RuleError
+	if errors.As(passwords.CheckRules(name, password), &rule) {
+		return rule.Reason
+	}
+	return ""
+}
+
+// ChangeRole answers POST /auth/users/{id}/role.
+func (h *Handlers) ChangeRole(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Role string `json:"role"`
+	}
+	if err := jsonhttp.Decode(r, web.MaxBodyBytes, &req); err != nil {
+		jsonhttp.Error(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+	role, ok := tokencheck.ParseRole(req.Role)
+	if !ok {
+		h.reject(w, r, EventRoleChanged, http.StatusUnprocessableEntity, "invalid_user", "invalid_role")
+		return
+	}
+	u, err := h.Users.SetRole(r.Context(), r.PathValue("id"), role)
+	h.answer(w, r, EventRoleChanged, u, err)
+}
+
+// Deactivate answers POST /auth/users/{id}/deactivate.
+func (h *Handlers) Deactivate(w http.ResponseWriter, r *http.Request) {
+	u, err := h.Users.SetActive(r.Context(), r.PathValue("id"), false)
+	h.answer(w, r, EventDeactivated, u, err)
+}
+
+// Reactivate answers POST /auth/users/{id}/reactivate.
+func (h *Handlers) Reactivate(w http.ResponseWriter, r *http.Request) {
+	u, err := h.Users.SetActive(r.Context(), r.PathValue("id"), true)
+	h.answer(w, r, EventReactivated, u, err)
+}
+
+// ResetPassword answers POST /auth/users/{id}/password.
+func (h *Handlers) ResetPassword(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	var req struct {
+		Password string `json:"password"`
+	}
+	if err := jsonhttp.Decode(r, web.MaxBodyBytes, &req); err != nil {
+		jsonhttp.Error(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+	target, err := h.Users.ByID(ctx, r.PathValue("id"))
+	if err != nil {
+		h.answer(w, r, EventPasswordReset, target, err)
+		return
+	}
+	if reason := ruleReason(target.Name, req.Password); reason != "" {
+		h.reject(w, r, EventPasswordReset, http.StatusUnprocessableEntity, "invalid_password", reason)
+		return
+	}
+	hash, err := h.Hasher.Hash(req.Password)
+	if err != nil {
+		h.unavailable(w, r, err)
+		return
+	}
+	u, err := h.Users.SetPassword(ctx, target.ID, hash, "")
+	h.answer(w, r, EventPasswordReset, u, err)
+}
+
+// answer writes the result of a change of the user in the path and logs it.
+func (h *Handlers) answer(w http.ResponseWriter, r *http.Request, event string, u users.User, err error) {
+	ctx := r.Context()
+	admin, _ := tokencheck.IdentityFrom(ctx)
+	switch {
+	case errors.Is(err, users.ErrNotFound):
+		jsonhttp.Error(w, http.StatusNotFound, "not_found")
+	case errors.Is(err, users.ErrLastAdmin):
+		web.Event(ctx, h.Logger, event, admin.UserID, web.ResultRejected, slog.String("target_user_id", r.PathValue("id")), slog.String("reason", "last_admin"))
+		jsonhttp.Error(w, http.StatusConflict, "last_admin")
+	case err != nil:
+		h.unavailable(w, r, err)
+	default:
+		web.Event(ctx, h.Logger, event, admin.UserID, web.ResultSuccess, slog.String("target_user_id", u.ID))
+		jsonhttp.Write(w, http.StatusOK, web.UserOf(u))
+	}
+}
+
+func (h *Handlers) reject(w http.ResponseWriter, r *http.Request, event string, status int, code, reason string) {
+	admin, _ := tokencheck.IdentityFrom(r.Context())
+	web.Event(r.Context(), h.Logger, event, admin.UserID, web.ResultRejected, slog.String("target_user_id", r.PathValue("id")), slog.String("reason", reason))
+	jsonhttp.ErrorWithReason(w, status, code, reason)
+}
+
+func (h *Handlers) unavailable(w http.ResponseWriter, r *http.Request, err error) {
+	observability.Error(r.Context(), h.Logger, "user management failed", err)
+	jsonhttp.Error(w, http.StatusServiceUnavailable, "unavailable")
+}

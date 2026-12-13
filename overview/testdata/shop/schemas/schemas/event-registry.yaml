@@ -1,0 +1,7 @@
+events:
+  a.created.v1:
+    publisher: shop
+    consumers: [other]
+  b.deleted.v1:
+    publisher: other
+    consumers: [shop]

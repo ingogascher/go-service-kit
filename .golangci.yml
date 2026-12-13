@@ -1,0 +1,38 @@
+# golangci-lint v2 — Gate-Schritte lint, complexity (gocyclo), dead-code (unused), duplication (dupl).
+version: "2"
+run:
+  build-tags: [integration]   # auch die Tests gegen den Wegwerf-Broker (messaging/integration)
+linters:
+  default: standard            # errcheck, govet, ineffassign, staticcheck, unused
+  enable:
+    - bodyclose
+    - dupl
+    - errorlint
+    - gocyclo
+    - gosec
+    - misspell
+    - nilerr
+    - noctx
+    - unconvert
+  settings:
+    gocyclo:
+      min-complexity: 15
+    dupl:
+      threshold: 150
+  exclusions:
+    rules:
+      # Tests (_test.go, tests/): Testpasswörter der Standard-Benutzer sind keine Geheimnisse (gosec G101),
+      # Testanfragen brauchen keinen Kontext (noctx). Sonst gelten alle Regeln, auch dupl und gocyclo; die
+      # Test-Hilfsmittel des Go-Bausteins (tokentest, contracttest) sind gewöhnliche Pakete ohne Ausnahme.
+      - path: (_test\.go|(^|/)tests/)
+        linters: [noctx]
+      - path: (_test\.go|(^|/)tests/)
+        linters: [gosec]
+        text: G101
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes: [github.com/ingogascher/go-service-kit]

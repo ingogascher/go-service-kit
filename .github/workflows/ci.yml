@@ -1,0 +1,25 @@
+# Die CI ist das lokale Gate: `make quality-ci` kettet dieselben Schritte wie `make quality` (veraltete Abhängigkeiten
+# warnen nur). Ein rotes Gate macht den Lauf rot; die Ausgabe nennt den gescheiterten Schritt.
+name: ci
+
+on:
+  push:
+    tags: ['v*']   # nur an Versionen vX.Y.Z — kein Lauf bei einem Push auf einen Branch
+  workflow_dispatch:   # von Hand
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read   # nur lesen
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0   # die ganze Historie für die Geheimnisprüfung
+      - name: quality gate
+        run: make quality-ci

@@ -1,0 +1,13 @@
+[submodule "modules/service-a"]
+	path = modules/service-a
+	url = https://github.com/o/a.git
+	branch = develop
+[submodule "modules/service-b"]
+	path = modules/service-b
+	url = https://github.com/o/b.git
+[submodule "modules/gateway"]
+	path = modules/gateway
+	url = git@github.com:o/gw.git
+[submodule "modules/schemas"]
+	path = modules/schemas
+	url = https://github.com/o/schemas.git

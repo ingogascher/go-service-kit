@@ -1,0 +1,32 @@
+{
+  "name": "shopping",
+  "services": {
+    "gateway": {
+      "build": { "context": "@ROOT@/modules/gateway", "dockerfile": "Dockerfile" },
+      "labels": { "overview.ebene": "Gateway" },
+      "networks": { "internal": null }
+    },
+    "service-a": {
+      "build": { "context": "@ROOT@/modules/service-a", "dockerfile": "Dockerfile" },
+      "labels": { "overview.ebene": "Services" },
+      "networks": { "internal": null },
+      "depends_on": { "service-a-postgres": { "condition": "service_healthy", "required": true } }
+    },
+    "service-a-postgres": {
+      "image": "postgres:17.12",
+      "labels": { "overview.ebene": "Datenbanken" },
+      "networks": { "internal": null }
+    },
+    "service-b": {
+      "build": { "context": "@ROOT@/modules/service-b", "dockerfile": "Dockerfile" },
+      "labels": { "overview.ebene": "Services" },
+      "networks": { "internal": null }
+    },
+    "rabbitmq": {
+      "image": "rabbitmq:4.4.1-management",
+      "labels": { "overview.ebene": "Broker" },
+      "networks": { "internal": null }
+    }
+  },
+  "networks": { "internal": { "name": "shopping_internal" } }
+}

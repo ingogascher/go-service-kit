@@ -1,0 +1,258 @@
+// Package support builds the gateway for tests with a fake auth service and a fake example service in the same
+// process. The fake auth service answers like the contract (checked by tests/contract) and counts what reaches it;
+// the fake service keeps every request with its token.
+package support
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/ingogascher/go-service-kit/observability"
+	"github.com/ingogascher/go-service-kit/tokencheck"
+	"github.com/ingogascher/go-service-kit/tokencheck/tokentest"
+
+	"github.com/ingogascher/go-service-kit/gateway"
+)
+
+// ProjectURL is the default project address of the tests.
+const ProjectURL = "http://localhost:8080"
+
+// T2 is the token the fake auth service hands out when renewing: anna, issued one second after Now.
+var (
+	T2Claims = tokentest.Standard().IssuedAt(tokentest.Now.Add(time.Second))
+	T2       = tokentest.Sign(tokentest.K1, T2Claims)
+	T2Exp    = tokentest.Now.Add(time.Second + tokentest.TokenTTL)
+)
+
+// StandardToken is the standard token signed with K1.
+var StandardToken = tokentest.Sign(tokentest.K1, tokentest.Standard())
+
+// Recorded is a request that reached a fake.
+type Recorded struct {
+	Method string
+	Path   string
+	Header http.Header
+	Body   []byte
+	Cookie string // value of the access token cookie, "" if none
+}
+
+type recorder struct {
+	mu       sync.Mutex
+	requests []Recorded
+}
+
+func (r *recorder) record(req *http.Request) Recorded {
+	body, _ := io.ReadAll(req.Body)
+	rec := Recorded{Method: req.Method, Path: req.URL.Path, Header: req.Header.Clone(), Body: body}
+	if c, err := req.Cookie(tokencheck.CookieName); err == nil {
+		rec.Cookie = c.Value
+	}
+	r.mu.Lock()
+	r.requests = append(r.requests, rec)
+	r.mu.Unlock()
+	return rec
+}
+
+// Requests returns what reached the fake since the last Reset.
+func (r *recorder) Requests() []Recorded {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]Recorded(nil), r.requests...)
+}
+
+// Reset forgets the recorded requests.
+func (r *recorder) Reset() { r.mu.Lock(); r.requests = nil; r.mu.Unlock() }
+
+// AuthFake stands in for the auth service.
+type AuthFake struct {
+	recorder
+	Server        *httptest.Server
+	RefreshStatus int // status of /auth/refresh; 200 renews to T2
+}
+
+// Answers of the fake auth service, as the contract describes them.
+var (
+	userAnna     = map[string]string{"user_id": tokentest.Anna.ID, "name": "anna", "role": "user"}
+	errorInvalid = map[string]string{"error": "invalid_token"}
+)
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+// fakeCookies are the cookies of the fake: token 30 min, idle timeout 60 min, like the auth service.
+var fakeCookies = tokencheck.Cookies{IdleTimeout: 60 * time.Minute}
+
+func tokenCookie(w http.ResponseWriter, token string) {
+	fakeCookies.Set(w, token, time.Now().Add(30*time.Minute))
+}
+
+// ServeHTTP answers like the auth service.
+func (a *AuthFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	a.record(r)
+	switch r.Method + " " + r.URL.Path {
+	case "GET /.well-known/jwks.json":
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(tokentest.JWKS(tokentest.K1))
+	case "POST /auth/login":
+		tokenCookie(w, StandardToken)
+		writeJSON(w, http.StatusOK, userAnna)
+	case "POST /auth/refresh":
+		if a.RefreshStatus != http.StatusOK {
+			writeJSON(w, a.RefreshStatus, errorInvalid)
+			return
+		}
+		tokenCookie(w, T2)
+		writeJSON(w, http.StatusOK, userAnna)
+	case "POST /auth/logout":
+		fakeCookies.Clear(w)
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		writeJSON(w, http.StatusOK, userAnna)
+	}
+}
+
+// ServiceFake stands in for the example service.
+type ServiceFake struct {
+	recorder
+	Server *httptest.Server
+}
+
+// ServeHTTP keeps the request and answers 200.
+func (s *ServiceFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	s.record(r)
+	writeJSON(w, http.StatusOK, userAnna)
+}
+
+// Setup is a gateway with its fakes, clock and captured log.
+type Setup struct {
+	Auth    *AuthFake
+	Service *ServiceFake
+	Config  gateway.Config
+	Gateway *gateway.Gateway
+	Handler http.Handler
+	Logs    *bytes.Buffer
+	Clock   *tokentest.Clock
+}
+
+// Option changes the configuration or the start of the gateway.
+type Option func(*options)
+
+type options struct {
+	configure []func(*gateway.Config)
+	noKeys    bool
+}
+
+// WithConfig changes the configuration.
+func WithConfig(f func(*gateway.Config)) Option {
+	return func(o *options) { o.configure = append(o.configure, f) }
+}
+
+// WithoutKeys starts the gateway without fetching the keys.
+func WithoutKeys() Option { return func(o *options) { o.noKeys = true } }
+
+func mustURL(t *testing.T, raw string) *url.URL {
+	t.Helper()
+	u, err := url.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u
+}
+
+// NewGateway builds the gateway against fresh fakes; the keys (K1) are loaded and the fakes' records reset unless
+// WithoutKeys is given.
+func NewGateway(t *testing.T, opts ...Option) *Setup {
+	t.Helper()
+	var o options
+	for _, opt := range opts {
+		opt(&o)
+	}
+	s := &Setup{Auth: &AuthFake{RefreshStatus: http.StatusOK}, Service: &ServiceFake{}, Logs: &bytes.Buffer{}, Clock: tokentest.NewClock()}
+	s.Auth.Server = httptest.NewServer(s.Auth)
+	s.Service.Server = httptest.NewServer(s.Service)
+	t.Cleanup(s.Auth.Server.Close)
+	t.Cleanup(s.Service.Server.Close)
+	s.Config = gateway.Config{
+		ProjectURL: mustURL(t, ProjectURL),
+		Upstreams: map[string]*url.URL{
+			gateway.UpstreamAuth:    mustURL(t, s.Auth.Server.URL),
+			gateway.UpstreamExample: mustURL(t, s.Service.Server.URL),
+		},
+		Issuer:             tokentest.Issuer,
+		IdleTimeout:        60 * time.Minute,
+		MaxBodyBytes:       1 << 20,
+		KeyRefreshInterval: 5 * time.Minute,
+		Now:                s.Clock.Now,
+	}
+	for _, f := range o.configure {
+		f(&s.Config)
+	}
+	logger := observability.NewLogger(s.Logs, observability.Service{Name: "gateway", Version: "test", Environment: "test"})
+	s.Gateway = gateway.New(s.Config, logger)
+	if !o.noKeys {
+		if err := s.Gateway.LoadKeys(t.Context()); err != nil {
+			t.Fatalf("given: keys not loaded: %v", err)
+		}
+	}
+	s.Handler = s.Gateway.Handler()
+	s.Auth.Reset()
+	s.Service.Reset()
+	return s
+}
+
+// Do sends the request to the gateway.
+func (s *Setup) Do(r *http.Request) *httptest.ResponseRecorder {
+	w := httptest.NewRecorder()
+	s.Handler.ServeHTTP(w, r)
+	return w
+}
+
+// Request builds a request; a token goes into the cookie; state-changing requests carry the project address as
+// origin unless the caller changes it.
+func Request(method, path, token string, body io.Reader) *http.Request {
+	r := httptest.NewRequest(method, path, body)
+	if token != "" {
+		tokencheck.AddCookie(r, token)
+	}
+	switch method {
+	case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+		r.Header.Set("Origin", ProjectURL)
+	}
+	if body != nil {
+		r.Header.Set("Content-Type", "application/json")
+	}
+	return r
+}
+
+// JSONBody is a request body with the JSON of v.
+func JSONBody(v any) io.Reader {
+	b, _ := json.Marshal(v)
+	return strings.NewReader(string(b))
+}
+
+// TokenCookie returns the access token cookie a response sets, nil if none.
+func TokenCookie(w *httptest.ResponseRecorder) *http.Cookie {
+	for _, c := range w.Result().Cookies() {
+		if c.Name == tokencheck.CookieName {
+			return c
+		}
+	}
+	return nil
+}
+
+// Logger is a logger after the log contract into the buffer.
+func Logger(buf *bytes.Buffer) *slog.Logger {
+	return observability.NewLogger(buf, observability.Service{Name: "gateway", Version: "test", Environment: "test"})
+}
