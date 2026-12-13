@@ -21,5 +21,6 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0   # die ganze Historie für die Geheimnisprüfung
+          persist-credentials: false   # kein Token des Laufs in .git/config für spätere Schritte
       - name: quality gate
         run: make quality-ci

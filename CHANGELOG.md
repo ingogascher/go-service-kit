@@ -2,6 +2,16 @@
 
 Je Version: geänderte Migrationen, Wege und Events — oder dass sich nichts davon ändert.
 
+## v0.2.1
+
+Die CI behält das Token des Laufs nicht im Checkout (Vorhaben 014).
+
+- **Migrationen:** keine.
+- **Wege:** keine Änderung.
+- **Events:** keine Änderung.
+- **CI:** der Checkout setzt `persist-credentials: false` — das Token des Laufs steht nach dem Checkout nicht mehr in
+  `.git/config`, kein späterer Schritt kann damit ins Repo schreiben.
+
 ## v0.2.0
 
 Die Komponenten halten sich genauer an ihre Verträge (Vorhaben 015).
