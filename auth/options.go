@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"time"
 
 	"github.com/ingogascher/go-service-kit/auth/internal/shared/passwords"
 	"github.com/ingogascher/go-service-kit/auth/internal/shared/tokens"
@@ -32,14 +31,10 @@ type Options struct {
 	Hasher Hasher
 }
 
-// Lifetimes are the lifetime of a token, the idle timeout and the maximum age of a session. A zero field takes the
-// value of the environment (AUTH_TOKEN_TTL, AUTH_IDLE_TIMEOUT, AUTH_SESSION_MAX_AGE; templates set these) or else its
-// default (30m, 60m, 168h); a negative one is an error.
-type Lifetimes struct {
-	TokenTTL      time.Duration
-	IdleTimeout   time.Duration
-	SessionMaxAge time.Duration
-}
+// Lifetimes are the lifetime of a token, the idle timeout and the maximum age of a session (tokencheck.Lifetimes): a
+// zero field takes the environment or its default, a negative one is an error. The gateway needs the same idle timeout
+// (gateway.Project.Lifetimes or the common variable AUTH_IDLE_TIMEOUT).
+type Lifetimes = tokencheck.Lifetimes
 
 // Hasher hashes passwords and verifies a password against a stored hash.
 type Hasher = passwords.Hasher
@@ -95,7 +90,10 @@ func (o Options) Validate() error {
 	if len(o.Claims.Names) > 0 && o.Claims.Values == nil {
 		return errors.New("auth: own claims named without Claims.Values")
 	}
-	return o.Lifetimes.check()
+	if err := o.Lifetimes.Check(); err != nil {
+		return fmt.Errorf("auth: %w", err)
+	}
+	return nil
 }
 
 // claimSource delivers the named own claims from Claims.Values on the pool; nil without names.
@@ -121,35 +119,9 @@ func (o Options) claimSource(db DB) tokens.ClaimSource {
 // SessionLifetimes are the lifetimes the service runs with: each field of Options.Lifetimes, else the environment, else
 // the default. A value that is not positive is an error naming the field or the variable.
 func (o Options) SessionLifetimes(getenv func(string) string) (Lifetimes, error) {
-	r := reader{getenv: getenv}
-	env := Lifetimes{
-		TokenTTL:      r.duration("AUTH_TOKEN_TTL", 30*time.Minute),
-		IdleTimeout:   r.duration("AUTH_IDLE_TIMEOUT", 60*time.Minute),
-		SessionMaxAge: r.duration("AUTH_SESSION_MAX_AGE", 7*24*time.Hour),
+	l, err := o.Lifetimes.Resolve(getenv)
+	if err != nil {
+		return l, fmt.Errorf("auth: %w", err)
 	}
-	pick := func(code, fromEnv time.Duration) time.Duration {
-		if code != 0 {
-			return code
-		}
-		return fromEnv
-	}
-	out := Lifetimes{
-		TokenTTL:      pick(o.Lifetimes.TokenTTL, env.TokenTTL),
-		IdleTimeout:   pick(o.Lifetimes.IdleTimeout, env.IdleTimeout),
-		SessionMaxAge: pick(o.Lifetimes.SessionMaxAge, env.SessionMaxAge),
-	}
-	return out, errors.Join(append(r.errs, o.Lifetimes.check())...)
-}
-
-// check: no lifetime of the options is negative; the error names the field.
-func (l Lifetimes) check() error {
-	for _, f := range []struct {
-		name string
-		d    time.Duration
-	}{{"TokenTTL", l.TokenTTL}, {"IdleTimeout", l.IdleTimeout}, {"SessionMaxAge", l.SessionMaxAge}} {
-		if f.d < 0 {
-			return fmt.Errorf("auth: Lifetimes.%s must be positive, is %s", f.name, f.d)
-		}
-	}
-	return nil
+	return l, nil
 }

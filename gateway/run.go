@@ -22,11 +22,13 @@ func Run(ctx context.Context, getenv func(string) string, out io.Writer, p Proje
 	}
 	logger := observability.NewLogger(out, service)
 	cfg, err := LoadConfig(getenv, upstreams(p.Routes)...)
+	if err == nil {
+		err = p.apply(&cfg)
+	}
 	if err != nil {
 		observability.Error(ctx, logger, "configuration invalid", err)
 		return err
 	}
-	cfg.Roles = p.Roles
 	g, err := New(cfg, p.Routes, logger)
 	if err != nil {
 		observability.Error(ctx, logger, "configuration invalid", err)

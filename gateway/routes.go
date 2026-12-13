@@ -1,6 +1,10 @@
 package gateway
 
-import "github.com/ingogascher/go-service-kit/tokencheck"
+import (
+	"fmt"
+
+	"github.com/ingogascher/go-service-kit/tokencheck"
+)
 
 // Route is an entry of the route table of a gateway: method and path pattern (net/http ServeMux syntax; a trailing
 // slash covers the subtree), the upstream service, and whether it is reachable without a token. A route without
@@ -12,9 +16,25 @@ type Route struct {
 	Public   bool
 }
 
-// Project is what a project gives its gateway in code: the route table and the role set (nil: admin, user, guest).
-// Addresses and the other settings come from the environment (LoadConfig).
+// Project is what a project gives its gateway in code: the route table, the role set (nil: admin, user, guest) and the
+// lifetimes. Addresses and the other settings come from the environment (LoadConfig).
 type Project struct {
 	Routes []Route
 	Roles  []tokencheck.Role
+	// Lifetimes: the gateway uses IdleTimeout (renewal window, cookie age); set in code it takes precedence over
+	// AUTH_IDLE_TIMEOUT. The auth service needs the same value (auth.Options.Lifetimes or the common variable).
+	Lifetimes tokencheck.Lifetimes
+}
+
+// apply puts the settings of the project into the configuration from the environment; a negative lifetime is an error
+// naming it.
+func (p Project) apply(cfg *Config) error {
+	if err := p.Lifetimes.Check(); err != nil {
+		return fmt.Errorf("gateway: %w", err)
+	}
+	cfg.Roles = p.Roles
+	if p.Lifetimes.IdleTimeout != 0 {
+		cfg.IdleTimeout = p.Lifetimes.IdleTimeout
+	}
+	return nil
 }
