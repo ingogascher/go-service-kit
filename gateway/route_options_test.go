@@ -32,6 +32,9 @@ func TestTC018_002_StartOnlyWithConsistentRouteTable(t *testing.T) {
 		{"GET /x/, public without roles", gateway.Route{Method: "GET", Path: "/x/", Public: true}, true, nil},
 		{"GET /x/, prefix route", gateway.Route{Method: "GET", Path: "/x/", StripPrefix: true}, true, nil},
 		{"GET /x, prefix route", gateway.Route{Method: "GET", Path: "/x", StripPrefix: true}, false, []string{"GET /x"}},
+		{"GET /x/{id}/, prefix route with wildcard", gateway.Route{Method: "GET", Path: "/x/{id}/", StripPrefix: true}, false, []string{"GET /x/{id}/"}},
+		{"GET example.org/x/, prefix route with host", gateway.Route{Method: "GET", Path: "example.org/x/", StripPrefix: true}, false, []string{"GET example.org/x/"}},
+		{"GET /, prefix route", gateway.Route{Method: "GET", Path: "/", StripPrefix: true}, false, []string{"GET /"}},
 		{"POST /x/, own limit 0", gateway.Route{Method: "POST", Path: "/x/", MaxBodyBytes: new(int64(0))}, false, []string{"POST /x/", "MaxBodyBytes"}},
 		{"POST /x/, own read timeout -1 s", gateway.Route{Method: "POST", Path: "/x/", ReadTimeout: new(-time.Second)}, false, []string{"POST /x/", "ReadTimeout"}},
 	}
