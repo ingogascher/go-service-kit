@@ -93,7 +93,10 @@ Meldung nennt den Weg und die Einstellung.
 - **Lesezeit** (`ReadTimeout: new(5 * time.Minute)`, **Vorgabe:** nil — die Lesezeit des Servers, 15 s für Kopf und
   Inhalt): so lange darf der Inhalt einer Anfrage an den Weg brauchen. Braucht er länger, endet die Anfrage mit einem
   Fehler (400 `{"error": "body_unreadable"}`, sofern die Verbindung noch eine Antwort annimmt), der Service erhält
-  keinen vollständigen Inhalt. Der Kopf muss weiter binnen 10 s ankommen. Eine Lesezeit ≤ 0 hält den Start an.
+  keinen vollständigen Inhalt. Der Kopf muss weiter binnen 10 s ankommen. Eine Lesezeit ≤ 0 hält den Start an. Der
+  Inhalt geht gestreamt weiter, also liest der Ziel-Service genauso lange: ein Service mit `server.New` (15 s) verlängert
+  dafür im Handler des Wegs seine eigene Frist (`http.NewResponseController(w).SetReadDeadline(…)`), sonst bricht er ab
+  und das Gateway antwortet 502.
 - **`Authorization` durchreichen** (`PassAuthorization: true`, **Vorgabe:** aus — das Gateway entfernt den Header):
   der `Authorization`-Header des Clients erreicht den Service (z. B. die Basic-Anmeldung der RabbitMQ-Oberfläche);
   das Token des Gateways bleibt im Cookie.
