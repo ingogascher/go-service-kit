@@ -5,6 +5,7 @@ package integration
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -56,7 +57,9 @@ func TestTC019_002_LiveEventWithoutEntryInTheRegistry(t *testing.T) {
 			defer cancel()
 
 			// when
+			begin := time.Now()
 			err = hub.Start(ctx, client)
+			took := time.Since(begin)
 
 			// then
 			named := tc.wantNamed(p)
@@ -65,6 +68,9 @@ func TestTC019_002_LiveEventWithoutEntryInTheRegistry(t *testing.T) {
 			}
 			if named != "" && (err == nil || !strings.Contains(err.Error(), named)) {
 				t.Fatalf("start result %v; want an error naming %s", err, named)
+			}
+			if named != "" && (errors.Is(err, context.DeadlineExceeded) || took > 2*time.Second) {
+				t.Fatalf("start failed after %v with %v; want a refusal within 2 s, not a timeout", took, err)
 			}
 		})
 	}
