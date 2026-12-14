@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"path"
 	"reflect"
 	"slices"
 	"strings"
@@ -66,7 +67,7 @@ var redirectType = reflect.TypeOf(http.RedirectHandler("/", http.StatusTemporary
 
 // ServeHTTP answers an unnormalized path with 404 and passes every other request to the routes.
 func (m *ServeMux) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if m.unnormalized(r) || m.redirects(r) {
+	if m.unnormalized(r) || m.redirects(r) || m.slashChangesRoute(r) {
 		Error(w, http.StatusNotFound, "not_found")
 		return
 	}
@@ -78,6 +79,23 @@ func (m *ServeMux) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (m *ServeMux) redirects(r *http.Request) bool {
 	h, _ := m.Handler(r)
 	return reflect.TypeOf(h) == redirectType
+}
+
+// slashChangesRoute tells whether, with EncodedSlashes, the path decoded (%2F as "/", cleaned) leads to another route
+// than the path as sent — a service that decodes %2F before routing would land elsewhere than the gateway checked.
+func (m *ServeMux) slashChangesRoute(r *http.Request) bool {
+	if !m.EncodedSlashes || !strings.Contains(strings.ToUpper(r.URL.EscapedPath()), "%2F") {
+		return false
+	}
+	decoded := path.Clean(r.URL.Path)
+	if strings.HasSuffix(r.URL.Path, "/") && decoded != "/" {
+		decoded += "/"
+	}
+	clone := r.Clone(r.Context())
+	clone.URL.Path, clone.URL.RawPath = decoded, ""
+	_, sent := m.Handler(r)
+	_, asDecoded := m.Handler(clone)
+	return sent != asDecoded
 }
 
 // unnormalized tells whether the path of the request is unnormalized, after EncodedSlashes.

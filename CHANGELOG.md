@@ -19,7 +19,8 @@ den gestreamten Inhalt.
     hält den Start an.
   - Gateway: einen `X-Forwarded-Prefix` des Clients erhält kein Service mehr, an keinem Weg (bisher durchgereicht).
   - Gateway: ein prozent-kodierter Schrägstrich (`%2F`) in einem Abschnitt geht kodiert an den Service, auch an einem
-    Präfix-Weg (bisher 404); was dekodiert `.` oder `..` ergibt, bleibt 404. Der Router der Services bleibt bei 404
+    Präfix-Weg (bisher 404); was dekodiert `.` oder `..` ergibt oder zu einem
+    anderen Weg führt als der gesendete Pfad, ist 404. Der Router der Services bleibt bei 404
     (`jsonhttp.ServeMux.EncodedSlashes`, nur im Gateway gesetzt).
   - Gateway, Upgrade-Anfragen (WebSocket): nur mit der Projektadresse als `Origin`, auch an öffentlichen Wegen; sonst
     403 `{"error": "origin_not_allowed"}` (bisher ohne Prüfung durchgereicht). Token und Weg-Rollen wie bei jeder
