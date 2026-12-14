@@ -26,11 +26,6 @@ func (g *Gateway) routeHandler(route Route) http.Handler {
 		limit = *route.MaxBodyBytes
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if route.ReadTimeout != nil {
-			// The read timeout of the server bounds head and body from the start of the request; the route's own one
-			// replaces it for the body. Not supported (no connection below, e.g. in tests): nothing to extend.
-			_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(*route.ReadTimeout))
-		}
 		if (stateChanging[r.Method] || isUpgrade(r)) && !g.sameOrigin(r.Header.Get("Origin")) {
 			jsonhttp.Error(w, http.StatusForbidden, "origin_not_allowed")
 			return
@@ -50,6 +45,12 @@ func (g *Gateway) routeHandler(route Route) http.Handler {
 		if r.ContentLength > limit {
 			jsonhttp.Error(w, http.StatusRequestEntityTooLarge, "body_too_large")
 			return
+		}
+		if route.ReadTimeout != nil {
+			// The read timeout of the server bounds head and body from the start of the request; the route's own one
+			// replaces it for the body — only after origin, token and roles passed, so a refused
+			// client keeps the short one. Not supported (no connection below, e.g. in tests): nothing to extend.
+			_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(*route.ReadTimeout))
 		}
 		limitBody(w, r, limit)
 		prepareUpstream(r, route, token, g.clients.ClientAddress(r))
