@@ -13,10 +13,13 @@ Live-Kanal als Baustein, Stoppen mit offenen Event-Streams, Vertragstest für Ev
     als JSON. Der Kanal bekommt die Live-Events des Projekts (`LIVE_EVENTS`, je Event die Rollen), die zur Rolle des
     Tokens passen, als Meldung `event: <name>` / `data: <Inhalt>`; ein Lebenszeichen (Kommentarzeile) gleich nach dem
     Öffnen und spätestens alle 25 s; er endet mit dem Ablauf des Tokens, bei mehr als 64 Meldungen Rückstand und beim
-    Stoppen des Servers. Events von vor dem Start erreicht kein Kanal; Inhalt ohne JSON geht in die Dead-Letter-Queue.
+    Stoppen des Servers, auch während er an einer Verbindung hängt, die nichts mehr abnimmt. Name und Rollen einer
+    Meldung sind die des abonnierten Live-Events (nicht der Typ des Absenders); der Inhalt geht verdichtet
+    (`json.Compact`) in einer `data:`-Zeile. Events von vor dem Start erreicht kein Kanal; Inhalt ohne JSON geht in die Dead-Letter-Queue.
     Der Start bricht ab, wenn ein Live-Event keine Rolle oder eine Rolle außerhalb des Rollen-Sets nennt oder die
     Registry den Service nicht als Empfänger nennt (Meldung nennt Event bzw. Rolle).
-  - Gateway: Stoppt es, enden durchgereichte Event-Streams (`text/event-stream`) sofort, gewöhnliche Anfragen laufen
+  - Gateway: Stoppt es, enden durchgereichte Event-Streams (`text/event-stream`) sofort (hängt das Weiterreichen an einem
+    Client, der nichts mehr abnimmt, nach 1 s), gewöhnliche Anfragen laufen
     bis zur Stoppfrist (10 s) zu Ende; ohne länger laufende Anfrage endet es ohne Fehler (bisher hielt ein offener
     Stream den Stopp die volle Frist auf und endete mit Fehler).
   - `server`: jede Anfrage trägt das Stoppsignal des Servers (`server.Stopping(ctx)`); `server.Serve` nimmt Optionen,

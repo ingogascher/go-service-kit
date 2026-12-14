@@ -103,9 +103,10 @@ Meldung nennt den Weg und die Einstellung.
   das Token des Gateways bleibt im Cookie.
 - **Event-Streams** (`text/event-stream`): das Gateway reicht jede Zeile sofort weiter; der Stream bleibt offen über
   Lesezeit und Leerlauf hinaus. Stoppt das Gateway, enden durchgereichte Event-Streams sofort (der Client bekommt ein
-  vollständiges Ende und verbindet neu), gewöhnliche Anfragen laufen bis zur Stoppfrist (10 s) zu Ende; läuft eine
-  länger, wird sie mit Ablauf der Frist abgebrochen und das Gateway endet mit Fehler. Der Ziel-Service beendet seine
-  Streams beim eigenen Stopp über `server.Stopping(ctx)` (Live-Kanal: von selbst).
+  vollständiges Ende und verbindet neu); hängt das Weiterreichen an einem Client, der nichts mehr abnimmt, bricht es
+  1 s nach dem Stopp ab. Gewöhnliche Anfragen laufen bis zur Stoppfrist (10 s) zu Ende; läuft eine länger, wird sie
+  mit Ablauf der Frist abgebrochen und das Gateway endet mit Fehler. Der Ziel-Service beendet seine Streams
+  beim eigenen Stopp über `server.Stopping(ctx)` (Live-Kanal: von selbst).
 
 ### Live-Kanal (`live.Hub`, Umgebung `LIVE_EVENTS`)
 Ein Service, über den angemeldete Browser Meldungen bekommen, ohne zu fragen (Server-Sent Events). Der Baustein bringt
@@ -130,13 +131,18 @@ err = server.Serve(ctx, logger, server.ListenAddress(os.Getenv), observability.M
   braucht darum einen Eintrag des Service unter `consumers:` in der Registry.
 - **Kanal:** `200 text/event-stream`, `Cache-Control: no-cache`, `X-Accel-Buffering: no`. Gleich nach dem Öffnen und
   spätestens alle 25 s ohne Meldung kommt ein Lebenszeichen (Kommentarzeile `: …`). Eine Meldung ist
-  `event: <name des Events>` und `data: <Inhalt des Events>` (ohne `id:`; nichts wird nachgeliefert). Sie geht binnen
-  1 s an jeden offenen Kanal, dessen Token eine der Rollen des Events trägt. Ohne gültiges Token 401 als JSON.
+  `event: <name des Events>` und `data: <Inhalt des Events>` (ohne `id:`; nichts wird nachgeliefert); Name und Rollen
+  sind die des abonnierten Live-Events, nicht der Typ, den der Absender angibt; der Inhalt geht verdichtet
+  (`json.Compact`, ohne Leerraum zwischen den Elementen) in einer Zeile. Sie geht binnen 1 s an jeden offenen Kanal,
+  dessen Token eine der Rollen des Events trägt. Ohne gültiges Token 401 als JSON.
 - **Ende:** mit Ablauf des Tokens, mit dem der Kanal geöffnet wurde (der Browser verbindet neu, das Gateway erneuert das
   Token); wenn die Verbindung mehr als 64 Meldungen nicht abgenommen hat (nur dieser Kanal); beim Stoppen des Servers
-  (`server.Serve` endet dann ohne Fehler vor der Stoppfrist).
+  (`server.Serve` endet dann ohne Fehler vor der Stoppfrist). Stopp und Token-Ablauf beenden den Kanal auch, wenn er
+  gerade an einer Verbindung hängt, die nichts mehr abnimmt (Schreibfrist jetzt).
 - **Events:** von vor dem Start des Service erreichen keinen Kanal (bestätigt, nicht weitergereicht); ein Inhalt ohne
   JSON geht in die Dead-Letter-Queue. Das Log nennt keine Inhalte von Events.
+- **Keine Obergrenze je Sitzung:** Eine Sitzung kann beliebig viele Live-Kanäle offen halten (private App). Ein
+  Projekt, das eine Grenze braucht, setzt sie im Gateway oder im Proxy davor.
 - **Eine Instanz:** Der Service läuft in einer Instanz. Mehrere teilen sich die Zustellungen der Queue (jede Meldung an
   genau eine), jeder Browser bekäme nur einen Teil der Meldungen.
 - **Vertrag:** den Weg mit der Antwortart `text/event-stream` beschreiben; `contracttest.API.CheckEventStream` prüft
