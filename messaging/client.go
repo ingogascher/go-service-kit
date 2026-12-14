@@ -265,8 +265,51 @@ func (c *Client) resetPublisher() {
 
 // CheckQueue waits for the connection and checks that the service's own queue for the event (<user>.<event>)
 // exists; it fails naming the queue if the registry does not name the service as consumer of the event.
-func (c *Client) CheckQueue(_ context.Context, _ string) error {
-	return errors.New("messaging: CheckQueue not implemented")
+// Without a connection it tries again after the retry interval until ctx ends. It asks with a passive declare,
+// which needs no right on an existing queue of the user.
+func (c *Client) CheckQueue(ctx context.Context, event string) error {
+	queue := QueueName(c.cfg.User, event)
+	for {
+		exists, err := c.queueExists(queue)
+		if err == nil && !exists {
+			return fmt.Errorf("messaging: queue %s does not exist: the event registry does not name %s as consumer of %s",
+				queue, c.cfg.User, event)
+		}
+		if err == nil {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("messaging: queue %s not checked: %w (last: %w)", queue, ctx.Err(), err)
+		case <-time.After(c.cfg.RetryInterval):
+		}
+	}
+}
+
+// errNoConnection is the state before the client is connected.
+var errNoConnection = errors.New("no connection to RabbitMQ yet")
+
+// queueExists asks the broker whether the queue exists (passive declare on a channel of its own).
+func (c *Client) queueExists(queue string) (bool, error) {
+	c.mu.Lock()
+	conn := c.conn
+	c.mu.Unlock()
+	if conn == nil || conn.IsClosed() {
+		return false, errNoConnection
+	}
+	ch, err := conn.Channel()
+	if err != nil {
+		return false, err
+	}
+	_, err = ch.QueueDeclarePassive(queue, true, false, false, false, nil)
+	var amqpErr *amqp.Error
+	// A queue the registry does not give the service: RabbitMQ answers 404, or 403 when the name is not one of the
+	// queues the user may read — both close the channel.
+	if errors.As(err, &amqpErr) && (amqpErr.Code == amqp.NotFound || amqpErr.Code == amqp.AccessRefused) {
+		return false, nil
+	}
+	_ = ch.Close()
+	return err == nil, err
 }
 
 // Subscribe receives the event from the service's own queue (<user>.<event>) with the handler, from now on and after
