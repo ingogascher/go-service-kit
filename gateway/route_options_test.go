@@ -144,6 +144,7 @@ func TestTC018_004_PrefixRouteAndForwardedPrefix(t *testing.T) {
 		{"/api/a with /fremd from the client", "/api/a", "/fremd", "/api/a", ""},
 		{"/api/q/%2F/x", "/api/q/%2F/x", "", "/api/q/%2F/x", ""},
 		{"/admin/doku/q/%2F", "/admin/doku/q/%2F", "", "/q/%2F", "/admin/doku"},
+		{"/admin/%64oku/a (prefix encoded otherwise)", "/admin/%64oku/a", "", "/a", "/admin/doku"},
 		{"/api//a", "/api//a", "", "", ""},
 		{"/api/%2E%2E%2Fa", "/api/%2E%2E%2Fa", "", "", ""},
 	}
