@@ -1,7 +1,8 @@
 // Package gateway is the public entrance of the project: it forwards only the routes of its route list, lets a request
 // through to a service only with a valid token in the cookie (renewing an expired one within the idle timeout at the
-// auth service), checks the origin of state-changing requests and limits the body size. It authenticates; the
-// services authorize (ADR "Gateway authenticates, services authorize").
+// auth service) and, on a route with roles, only with one of them; it checks the origin of state-changing and upgrade
+// requests and streams the body up to the limit of the route. Where one role or a fixed group of roles decides, the
+// gateway checks it; a service that treats roles differently on one route checks the token itself.
 package gateway
 
 import (
@@ -86,6 +87,7 @@ func New(cfg Config, routes []Route, logger *slog.Logger) (*Gateway, error) {
 // Handler is the HTTP handler of the gateway.
 func (g *Gateway) Handler() http.Handler {
 	mux := jsonhttp.NewServeMux()
+	mux.EncodedSlashes = true
 	for _, route := range g.routes {
 		mux.Handle(route.Method+" "+route.Path, g.routeHandler(route))
 	}

@@ -1,13 +1,14 @@
 package gateway
 
 import (
-	"bytes"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	"github.com/ingogascher/go-service-kit/jsonhttp"
 	"github.com/ingogascher/go-service-kit/observability"
@@ -17,26 +18,48 @@ import (
 // stateChanging are the methods that need the project's origin.
 var stateChanging = map[string]bool{http.MethodPost: true, http.MethodPut: true, http.MethodPatch: true, http.MethodDelete: true}
 
-// routeHandler checks origin, token and body of a request of the route and forwards it.
+// routeHandler checks origin, token, roles and body of a request of the route and forwards it; the body streams to
+// the service.
 func (g *Gateway) routeHandler(route Route) http.Handler {
+	limit := g.cfg.MaxBodyBytes
+	if route.MaxBodyBytes != nil {
+		limit = *route.MaxBodyBytes
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if stateChanging[r.Method] && !g.sameOrigin(r.Header.Get("Origin")) {
+		if route.ReadTimeout != nil {
+			// The read timeout of the server bounds head and body from the start of the request; the route's own one
+			// replaces it for the body. Not supported (no connection below, e.g. in tests): nothing to extend.
+			_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(*route.ReadTimeout))
+		}
+		if (stateChanging[r.Method] || isUpgrade(r)) && !g.sameOrigin(r.Header.Get("Origin")) {
 			jsonhttp.Error(w, http.StatusForbidden, "origin_not_allowed")
 			return
 		}
 		token := ""
 		if !route.Public {
+			var id tokencheck.Identity
 			var ok bool
-			if token, ok = g.authenticate(w, r); !ok {
+			if token, id, ok = g.authenticate(w, r); !ok {
+				return
+			}
+			if len(route.Roles) > 0 && !tokencheck.InSet(id.Role, route.Roles) {
+				jsonhttp.Error(w, http.StatusForbidden, "forbidden")
 				return
 			}
 		}
-		if !g.bufferBody(w, r) {
+		if r.ContentLength > limit {
+			jsonhttp.Error(w, http.StatusRequestEntityTooLarge, "body_too_large")
 			return
 		}
-		prepareUpstream(r, token, g.clients.ClientAddress(r))
+		limitBody(w, r, limit)
+		prepareUpstream(r, route, token, g.clients.ClientAddress(r))
 		g.proxies[route.Upstream].ServeHTTP(w, r)
 	})
+}
+
+// isUpgrade tells whether the request asks to switch the protocol of the connection (WebSocket).
+func isUpgrade(r *http.Request) bool {
+	return r.Header.Get("Upgrade") != ""
 }
 
 // sameOrigin compares an Origin header with the project address (scheme, host, port).
@@ -51,56 +74,68 @@ func (g *Gateway) sameOrigin(origin string) bool {
 	return strings.EqualFold(u.Scheme, g.cfg.ProjectURL.Scheme) && strings.EqualFold(u.Host, g.cfg.ProjectURL.Host)
 }
 
-// authenticate returns the token to pass on: the one of the cookie if valid, a renewed one if it expired within the
-// idle timeout. Otherwise it answers (401, or 503 without keys or auth service) and returns false.
-func (g *Gateway) authenticate(w http.ResponseWriter, r *http.Request) (string, bool) {
+// authenticate returns the token to pass on and its identity: the one of the cookie if valid, a renewed one if it
+// expired within the idle timeout. Otherwise it answers (401, or 503 without keys or auth service) and returns false.
+func (g *Gateway) authenticate(w http.ResponseWriter, r *http.Request) (string, tokencheck.Identity, bool) {
 	c, err := r.Cookie(tokencheck.CookieName)
 	if err != nil || c.Value == "" {
 		jsonhttp.Error(w, http.StatusUnauthorized, "unauthorized")
-		return "", false
+		return "", tokencheck.Identity{}, false
 	}
 	id, err := g.verifier.Verify(r.Context(), c.Value)
 	switch {
 	case err == nil:
-		return c.Value, true
+		return c.Value, id, true
 	case errors.Is(err, tokencheck.ErrNoKeys):
 		jsonhttp.Error(w, http.StatusServiceUnavailable, "keys_unavailable")
-		return "", false
+		return "", tokencheck.Identity{}, false
 	case errors.Is(err, tokencheck.ErrExpired) && g.cfg.Now().Sub(id.ExpiresAt) <= g.cfg.IdleTimeout:
 		return g.renew(w, r, c.Value)
 	}
 	jsonhttp.Error(w, http.StatusUnauthorized, "unauthorized")
-	return "", false
+	return "", tokencheck.Identity{}, false
 }
 
-// bufferBody reads the body up to the limit (413 beyond it), so the upstream gets it with a known length.
-func (g *Gateway) bufferBody(w http.ResponseWriter, r *http.Request) bool {
-	if r.ContentLength > g.cfg.MaxBodyBytes {
-		jsonhttp.Error(w, http.StatusRequestEntityTooLarge, "body_too_large")
-		return false
+// requestBody is the body of a request on its way to the service, at most the limit of its route. It remembers why
+// reading ended early, so the gateway answers 413 (limit) or 400 (client) instead of 502.
+type requestBody struct {
+	io.ReadCloser
+	tooLarge   atomic.Bool
+	unreadable atomic.Bool
+}
+
+func (b *requestBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err != nil && !errors.Is(err, io.EOF) {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			b.tooLarge.Store(true)
+		} else {
+			b.unreadable.Store(true)
+		}
 	}
+	return n, err
+}
+
+// limitBody lets at most limit bytes of the body through to the service; the body is streamed, never held in memory.
+func limitBody(w http.ResponseWriter, r *http.Request, limit int64) {
 	if r.Body == nil || r.Body == http.NoBody {
-		return true
+		return
 	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, g.cfg.MaxBodyBytes+1))
-	if err != nil {
-		jsonhttp.Error(w, http.StatusBadRequest, "body_unreadable")
-		return false
-	}
-	if int64(len(body)) > g.cfg.MaxBodyBytes {
-		jsonhttp.Error(w, http.StatusRequestEntityTooLarge, "body_too_large")
-		return false
-	}
-	r.Body = io.NopCloser(bytes.NewReader(body))
-	r.ContentLength = int64(len(body))
-	r.TransferEncoding = nil
-	return true
+	r.Body = &requestBody{ReadCloser: http.MaxBytesReader(w, r.Body, limit)}
 }
 
 // prepareUpstream sets what the upstream sees: the token only in the cookie (the renewed one, if any), no
-// Authorization header, and the client address as X-Forwarded-For.
-func prepareUpstream(r *http.Request, token, client string) {
-	r.Header.Del("Authorization")
+// Authorization header unless the route passes it, no X-Forwarded-Prefix of the client, the path without the prefix
+// of a prefix route, and the client address as X-Forwarded-For.
+func prepareUpstream(r *http.Request, route Route, token, client string) {
+	if !route.PassAuthorization {
+		r.Header.Del("Authorization")
+	}
+	r.Header.Del("X-Forwarded-Prefix")
+	if route.StripPrefix {
+		stripPrefix(r, route.Path)
+	}
 	if token != "" {
 		cookies := r.Cookies()
 		r.Header.Del("Cookie")
@@ -114,6 +149,17 @@ func prepareUpstream(r *http.Request, token, client string) {
 	r.Header.Set("X-Forwarded-For", client)
 }
 
+// stripPrefix removes the path of the prefix route (without its trailing slash) from the path as sent — encoded parts
+// stay encoded — and names it in X-Forwarded-Prefix. The path is the prefix itself: "/".
+func stripPrefix(r *http.Request, routePath string) {
+	prefix := strings.TrimSuffix(routePath, "/")
+	rest := strings.TrimPrefix(r.URL.EscapedPath(), (&url.URL{Path: prefix}).EscapedPath())
+	if path, err := url.PathUnescape(rest); err == nil {
+		r.URL.Path, r.URL.RawPath = path, rest
+	}
+	r.Header.Set("X-Forwarded-Prefix", prefix)
+}
+
 // reverseProxy forwards to the upstream base URL, keeping path and query.
 func (g *Gateway) reverseProxy(target *url.URL) *httputil.ReverseProxy {
 	return &httputil.ReverseProxy{
@@ -122,10 +168,24 @@ func (g *Gateway) reverseProxy(target *url.URL) *httputil.ReverseProxy {
 			pr.Out.Host = target.Host
 			pr.Out.Header.Set("X-Forwarded-For", pr.In.Header.Get("X-Forwarded-For"))
 		},
-		Transport: observability.Transport(nil),
-		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			observability.Error(r.Context(), g.logger, "upstream unreachable", err, "event.name", "gateway.upstream_failed")
-			jsonhttp.Error(w, http.StatusBadGateway, "upstream_unavailable")
-		},
+		Transport:    observability.Transport(nil),
+		ErrorHandler: g.upstreamFailed,
 	}
+}
+
+// upstreamFailed answers a forward that ended without an answer of the service: 413 if the body went over the limit of
+// its route, 400 if the client did not deliver it (broken off, too slow), else 502.
+func (g *Gateway) upstreamFailed(w http.ResponseWriter, r *http.Request, err error) {
+	if body, ok := r.Body.(*requestBody); ok {
+		switch {
+		case body.tooLarge.Load():
+			jsonhttp.Error(w, http.StatusRequestEntityTooLarge, "body_too_large")
+			return
+		case body.unreadable.Load():
+			jsonhttp.Error(w, http.StatusBadRequest, "body_unreadable")
+			return
+		}
+	}
+	observability.Error(r.Context(), g.logger, "upstream unreachable", err, "event.name", "gateway.upstream_failed")
+	jsonhttp.Error(w, http.StatusBadGateway, "upstream_unavailable")
 }

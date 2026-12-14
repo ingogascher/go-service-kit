@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"reflect"
+	"slices"
 	"strings"
 )
 
@@ -53,6 +55,10 @@ func Decode(r *http.Request, maxBytes int64, v any) error {
 // with Handle and HandleFunc of the embedded http.ServeMux.
 type ServeMux struct {
 	*http.ServeMux
+	// EncodedSlashes lets a percent-encoded slash (%2F) inside a segment through: the path is checked segment by segment
+	// as sent, and a segment stays unnormalized if it is empty or decodes to . or .. or to a part . or .. (%2E%2E%2F).
+	// For the gateway, which forwards such paths (RabbitMQ names its default vhost %2F); a service keeps false.
+	EncodedSlashes bool
 }
 
 // redirectType is the type of the handler http.ServeMux returns for a path it would redirect.
@@ -60,7 +66,7 @@ var redirectType = reflect.TypeOf(http.RedirectHandler("/", http.StatusTemporary
 
 // ServeHTTP answers an unnormalized path with 404 and passes every other request to the routes.
 func (m *ServeMux) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if unnormalized(r.URL.Path) || m.redirects(r) {
+	if m.unnormalized(r) || m.redirects(r) {
 		Error(w, http.StatusNotFound, "not_found")
 		return
 	}
@@ -72,6 +78,33 @@ func (m *ServeMux) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (m *ServeMux) redirects(r *http.Request) bool {
 	h, _ := m.Handler(r)
 	return reflect.TypeOf(h) == redirectType
+}
+
+// unnormalized tells whether the path of the request is unnormalized, after EncodedSlashes.
+func (m *ServeMux) unnormalized(r *http.Request) bool {
+	if m.EncodedSlashes {
+		return unnormalizedEncoded(r.URL.EscapedPath())
+	}
+	return unnormalized(r.URL.Path)
+}
+
+// unnormalizedEncoded tells whether a path as sent has an empty segment or a segment that decodes to . or .. or to a
+// part . or .. between encoded slashes; a trailing slash is no empty segment.
+func unnormalizedEncoded(escaped string) bool {
+	segments := strings.Split(strings.TrimPrefix(escaped, "/"), "/")
+	for i, s := range segments {
+		if s == "" {
+			if i < len(segments)-1 {
+				return true
+			}
+			continue
+		}
+		decoded, err := url.PathUnescape(s)
+		if err != nil || slices.Contains(strings.Split(decoded, "/"), ".") || slices.Contains(strings.Split(decoded, "/"), "..") {
+			return true
+		}
+	}
+	return false
 }
 
 // unnormalized tells whether the (decoded) path has an empty segment or a segment . or ..; a trailing slash is no

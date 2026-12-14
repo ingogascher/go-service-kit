@@ -31,7 +31,8 @@ const (
 )
 
 // New is the HTTP server of the handler with the deadlines of the service: a request whose head and body have not
-// fully arrived within 15 s is aborted.
+// fully arrived within 15 s is aborted. A handler may extend the deadline for its request
+// (http.ResponseController.SetReadDeadline): the gateway does for a route with its own read timeout.
 func New(handler http.Handler) *http.Server {
 	return &http.Server{
 		Handler:           handler,

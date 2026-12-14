@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/ingogascher/go-service-kit/tokencheck"
 )
@@ -25,7 +26,8 @@ func (c Config) Validate() error {
 }
 
 // check checks the configuration and the route table: every route with method, path and upstream, no route twice
-// (method and path), every upstream with a valid address. The error names the route or the upstream service.
+// (method and path), the settings of each route consistent (checkRoute), every upstream with a valid address. The error
+// names the route or the upstream service.
 func check(cfg Config, routes []Route) error {
 	if err := cfg.Validate(); err != nil {
 		return err
@@ -40,6 +42,9 @@ func check(cfg Config, routes []Route) error {
 			return fmt.Errorf("gateway: route %s twice in the route table", key)
 		}
 		seen[key] = true
+		if err := checkRoute(r, tokencheck.Config{Roles: cfg.Roles}.RoleSet()); err != nil {
+			return err
+		}
 	}
 	for _, name := range upstreams(routes) {
 		if err := checkUpstream(cfg, name); err != nil {
@@ -57,6 +62,30 @@ func checkUpstream(cfg Config, name string) error {
 	}
 	if (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
 		return fmt.Errorf("gateway: upstream %s: not an http(s) address: %q (%s)", name, u.String(), UpstreamVariable(name))
+	}
+	return nil
+}
+
+// checkRoute checks the settings of one route: its roles in the role set and none on a public route, a prefix route
+// as subtree (path ending with "/"), a positive own limit and read timeout. The error names the route and the setting.
+func checkRoute(r Route, roleSet []tokencheck.Role) error {
+	key := r.Method + " " + r.Path
+	if r.Public && len(r.Roles) > 0 {
+		return fmt.Errorf("gateway: route %s is public and names roles (Roles)", key)
+	}
+	for _, role := range r.Roles {
+		if !tokencheck.InSet(role, roleSet) {
+			return fmt.Errorf("gateway: route %s names the role %q, which is not in the role set (Roles)", key, role)
+		}
+	}
+	if r.StripPrefix && !strings.HasSuffix(r.Path, "/") {
+		return fmt.Errorf("gateway: route %s strips its prefix (StripPrefix), but its path does not end with \"/\"", key)
+	}
+	if r.MaxBodyBytes != nil && *r.MaxBodyBytes <= 0 {
+		return fmt.Errorf("gateway: route %s: MaxBodyBytes must be positive, is %d", key, *r.MaxBodyBytes)
+	}
+	if r.ReadTimeout != nil && *r.ReadTimeout <= 0 {
+		return fmt.Errorf("gateway: route %s: ReadTimeout must be positive, is %s", key, *r.ReadTimeout)
 	}
 	return nil
 }
