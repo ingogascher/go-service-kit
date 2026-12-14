@@ -16,7 +16,7 @@ const (
 	projectGuideBackup = "Backup und Restore"
 	observabilityGuide = "observability/README.md"
 	observabilityAlarm = "Alarme"
-	grafanaServiceMap  = "http://127.0.0.1:3000/explore"
+	grafanaServiceMap  = "http://127.0.0.1:8080/admin/grafana/explore" // gateway of the host, default GATEWAY_PORT of the template
 	lastChangedCount   = 5
 )
 
@@ -36,7 +36,7 @@ func entryPage(fsys fs.FS, m umbrellaModel) string {
 	b.WriteString("\n## Zuletzt geändert\n\n" + lastChanged(fsys, m.profile.projects) + "\n## Betrieb\n\n")
 	fmt.Fprintf(&b, "- [Backup und Restore](%s)\n", fromOverview(anchored(fsys, projectGuide, projectGuideBackup)))
 	fmt.Fprintf(&b, "- [Alarme](%s)\n", fromOverview(anchored(fsys, observabilityGuide, observabilityAlarm)))
-	fmt.Fprintf(&b, "- [Service-Graph in Grafana](%s) (Explore → Tempo → Service Map) — nur lokal bzw. über den SSH-Tunnel erreichbar, Port laut `GRAFANA_PORT`\n",
+	fmt.Fprintf(&b, "- [Service-Graph in Grafana](%s) (Explore → Tempo → Service Map) — über das Gateway mit der Rolle `admin`; im Betrieb unter der Projektadresse + `/admin/grafana/`\n",
 		grafanaServiceMap)
 	return b.String()
 }

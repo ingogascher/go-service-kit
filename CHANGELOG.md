@@ -2,6 +2,18 @@
 
 Je Version: geänderte Migrationen, Wege und Events — oder dass sich nichts davon ändert.
 
+## v0.4.0
+
+Der Link auf den Service-Graph im Einstieg der Übersicht führt über das Gateway (Vorhaben 018, S-037): Grafana liegt
+im Template hinter dem Gateway unter `/admin/grafana/` und hat keinen Host-Port mehr.
+
+- **Migrationen:** keine.
+- **Wege:** keine Änderung.
+- **Events:** keine Änderung.
+- **Übersicht:** der Link „Service-Graph in Grafana“ im Einstieg des Umbrella zeigt auf
+  `http://127.0.0.1:8080/admin/grafana/explore` (Gateway des Hosts mit dem Vorgabe-Port des Template); der Hinweis nennt
+  die Rolle `admin` und den Pfad unter der Projektadresse (`/admin/grafana/`) statt „SSH-Tunnel“ und `GRAFANA_PORT`.
+
 ## v0.3.0
 
 Das Gateway prüft die Rolle je Weg und kennt Ausnahmen je Weg (Vorhaben 018). Neue Felder an `gateway.Route`;
