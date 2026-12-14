@@ -58,9 +58,22 @@ func (g *Gateway) routeHandler(route Route) http.Handler {
 	})
 }
 
-// isUpgrade tells whether the request asks to switch the protocol of the connection (WebSocket).
+// isUpgrade tells whether the request asks to switch the connection to WebSocket (Connection names "upgrade",
+// Upgrade is "websocket"). Another upgrade (h2c of curl --http2) counts as a plain request: browsers cannot send it.
 func isUpgrade(r *http.Request) bool {
-	return r.Header.Get("Upgrade") != ""
+	return connectionNamesUpgrade(r.Header.Values("Connection")) && strings.EqualFold(r.Header.Get("Upgrade"), "websocket")
+}
+
+// connectionNamesUpgrade tells whether one of the comma-separated tokens of the Connection headers is "upgrade".
+func connectionNamesUpgrade(values []string) bool {
+	for _, v := range values {
+		for token := range strings.SplitSeq(v, ",") {
+			if strings.EqualFold(strings.TrimSpace(token), "upgrade") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // sameOrigin compares an Origin header with the project address (scheme, host, port).
