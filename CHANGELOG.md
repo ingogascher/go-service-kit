@@ -15,7 +15,8 @@ den gestreamten Inhalt.
     trotzdem als Cookie gesetzt). Ohne Weg-Rollen wie bisher. Eine Weg-Rolle außerhalb des Rollen-Sets oder ein
     öffentlicher Weg mit Weg-Rollen hält den Start an.
   - Gateway, Präfix-Wege (`Route.StripPrefix`): der Service erhält den Pfad ohne das Präfix (genau das Präfix: `/`) und
-    `X-Forwarded-Prefix` mit dem Präfix; ein Präfix-Weg ohne abschließenden `/` hält den Start an.
+    `X-Forwarded-Prefix` mit dem Präfix; ein Präfix-Weg ohne abschließenden `/`, mit Host, mit Platzhalter oder nur `/`
+    hält den Start an.
   - Gateway: einen `X-Forwarded-Prefix` des Clients erhält kein Service mehr, an keinem Weg (bisher durchgereicht).
   - Gateway: ein prozent-kodierter Schrägstrich (`%2F`) in einem Abschnitt geht kodiert an den Service, auch an einem
     Präfix-Weg (bisher 404); was dekodiert `.` oder `..` ergibt, bleibt 404. Der Router der Services bleibt bei 404

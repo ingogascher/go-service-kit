@@ -67,7 +67,7 @@ func checkUpstream(cfg Config, name string) error {
 }
 
 // checkRoute checks the settings of one route: its roles in the role set and none on a public route, a prefix route
-// as subtree (path ending with "/"), a positive own limit and read timeout. The error names the route and the setting.
+// as fixed subtree (checkPrefixPath), a positive own limit and read timeout. The error names the route and the setting.
 func checkRoute(r Route, roleSet []tokencheck.Role) error {
 	key := r.Method + " " + r.Path
 	if r.Public && len(r.Roles) > 0 {
@@ -78,14 +78,32 @@ func checkRoute(r Route, roleSet []tokencheck.Role) error {
 			return fmt.Errorf("gateway: route %s names the role %q, which is not in the role set (Roles)", key, role)
 		}
 	}
-	if r.StripPrefix && !strings.HasSuffix(r.Path, "/") {
-		return fmt.Errorf("gateway: route %s strips its prefix (StripPrefix), but its path does not end with \"/\"", key)
+	if r.StripPrefix {
+		if err := checkPrefixPath(key, r.Path); err != nil {
+			return err
+		}
 	}
 	if r.MaxBodyBytes != nil && *r.MaxBodyBytes <= 0 {
 		return fmt.Errorf("gateway: route %s: MaxBodyBytes must be positive, is %d", key, *r.MaxBodyBytes)
 	}
 	if r.ReadTimeout != nil && *r.ReadTimeout <= 0 {
 		return fmt.Errorf("gateway: route %s: ReadTimeout must be positive, is %s", key, *r.ReadTimeout)
+	}
+	return nil
+}
+
+// checkPrefixPath checks the path of a prefix route: it is cut off literally, so it must be a fixed subtree — starting
+// with "/" (no host), without wildcards, ending with "/" and longer than "/" (nothing to cut off).
+func checkPrefixPath(key, path string) error {
+	switch {
+	case !strings.HasPrefix(path, "/"):
+		return fmt.Errorf("gateway: route %s strips its prefix (StripPrefix), but its path names a host", key)
+	case strings.ContainsAny(path, "{}"):
+		return fmt.Errorf("gateway: route %s strips its prefix (StripPrefix), but its path has a wildcard", key)
+	case !strings.HasSuffix(path, "/"):
+		return fmt.Errorf("gateway: route %s strips its prefix (StripPrefix), but its path does not end with \"/\"", key)
+	case path == "/":
+		return fmt.Errorf("gateway: route %s strips its prefix (StripPrefix), but its path is only \"/\"", key)
 	}
 	return nil
 }

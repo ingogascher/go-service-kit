@@ -75,8 +75,8 @@ Meldung nennt den Weg und die Einstellung.
   Token selbst, und sein Weg bleibt angemeldet.
 - **Präfix-Weg** (`StripPrefix: true`, **Vorgabe:** aus): der Service erhält den Pfad ohne den Pfad des Wegs
   (`/admin/doku/a?q=1` an `GET /admin/doku/` → `/a?q=1`; genau das Präfix → `/`), die Query bleibt, und
-  `X-Forwarded-Prefix` nennt das abgeschnittene Präfix (`/admin/doku`). Ein Präfix-Weg muss ein Teilbaum sein (Pfad
-  endet auf `/`), sonst startet das Gateway nicht. Einen `X-Forwarded-Prefix` des Clients erhält kein Service, an
+  `X-Forwarded-Prefix` nennt das abgeschnittene Präfix (`/admin/doku`). Ein Präfix-Weg muss ein fester Teilbaum sein (Pfad
+  beginnt und endet auf `/`, ohne Host, ohne Platzhalter `{…}`, nicht nur `/`), sonst startet das Gateway nicht. Einen `X-Forwarded-Prefix` des Clients erhält kein Service, an
   keinem Weg. Ohne `StripPrefix` gehen Pfad und Query unverändert weiter.
 - **Upgrade-Anfragen (WebSocket):** das Gateway reicht sie an den Service durch; die umgestellte Verbindung bleibt
   offen, solange Client und Service sie halten, auch über die Lesezeit hinaus. Angenommen wird sie nur mit der
