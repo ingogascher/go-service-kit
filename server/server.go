@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"sync"
 	"time"
 )
 
@@ -21,25 +22,45 @@ func ListenAddress(getenv func(string) string) string {
 }
 
 // Deadlines of the server. There is deliberately no write deadline: it would also cut off long answers (a login
-// hashing under load, a forward through the gateway); the services bound their own work.
+// hashing under load, a forward through the gateway, an event stream); the services bound their own work.
 const (
 	// readTimeout bounds reading head and body of a request (slow senders must not hold connections).
 	readTimeout       = 15 * time.Second
 	readHeaderTimeout = 10 * time.Second
 	// idleTimeout closes a kept-alive connection without a next request.
 	idleTimeout = 2 * time.Minute
+	// defaultStopTimeout is how long Serve waits for running requests when it stops.
+	defaultStopTimeout = 10 * time.Second
 )
+
+// stoppingKey is the context key of the stop signal of the server.
+type stoppingKey struct{}
 
 // New is the HTTP server of the handler with the deadlines of the service: a request whose head and body have not
 // fully arrived within 15 s is aborted. A handler may extend the deadline for its request
-// (http.ResponseController.SetReadDeadline): the gateway does for a route with its own read timeout.
+// (http.ResponseController.SetReadDeadline): the gateway does for a route with its own read timeout. Every request
+// carries the stop signal of the server (Stopping).
 func New(handler http.Handler) *http.Server {
-	return &http.Server{
+	stopping := make(chan struct{})
+	srv := &http.Server{
 		Handler:           handler,
 		ReadHeaderTimeout: readHeaderTimeout,
 		ReadTimeout:       readTimeout,
 		IdleTimeout:       idleTimeout,
+		BaseContext: func(net.Listener) context.Context {
+			return context.WithValue(context.Background(), stoppingKey{}, (<-chan struct{})(stopping))
+		},
 	}
+	var once sync.Once
+	srv.RegisterOnShutdown(func() { once.Do(func() { close(stopping) }) })
+	return srv
+}
+
+// Stopping is closed when the server of the request (one of New) begins to stop: a handler that streams (an event
+// stream) ends then, ordinary requests run to the end. Outside such a server it is never closed.
+func Stopping(ctx context.Context) <-chan struct{} {
+	stopping, _ := ctx.Value(stoppingKey{}).(<-chan struct{})
+	return stopping
 }
 
 // Option changes how Serve runs.
@@ -51,17 +72,17 @@ type settings struct {
 
 // WithStopTimeout sets how long Serve waits for running requests when it stops (default 10 s).
 func WithStopTimeout(d time.Duration) Option {
-	return func(*settings) {}
+	return func(s *settings) { s.stopTimeout = d }
 }
 
-// Stopping is closed when the server of the request (one of New) begins to stop: a handler that streams (an event
-// stream) ends then, ordinary requests run to the end.
-func Stopping(_ context.Context) <-chan struct{} {
-	return nil
-}
-
-// Serve listens on the address and serves the handler until ctx ends; then it shuts down (at most 10 s).
-func Serve(ctx context.Context, logger *slog.Logger, address string, handler http.Handler, _ ...Option) error {
+// Serve listens on the address and serves the handler until ctx ends; then it shuts down: event streams end at once,
+// running requests have the stop timeout (10 s) to finish. Requests still running then are broken off and Serve
+// returns the error of the timeout.
+func Serve(ctx context.Context, logger *slog.Logger, address string, handler http.Handler, opts ...Option) error {
+	s := settings{stopTimeout: defaultStopTimeout}
+	for _, opt := range opts {
+		opt(&s)
+	}
 	var lc net.ListenConfig
 	listener, err := lc.Listen(ctx, "tcp", address)
 	if err != nil {
@@ -76,9 +97,12 @@ func Serve(ctx context.Context, logger *slog.Logger, address string, handler htt
 		return err
 	case <-ctx.Done():
 	}
-	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.stopTimeout)
 	defer cancel()
 	err = srv.Shutdown(shutdownCtx)
+	if err != nil {
+		_ = srv.Close()
+	}
 	if serveErr := <-served; !errors.Is(serveErr, http.ErrServerClosed) && err == nil {
 		err = serveErr
 	}
