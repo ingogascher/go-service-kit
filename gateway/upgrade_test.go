@@ -2,6 +2,7 @@ package gateway_test
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -66,13 +67,15 @@ func TestTC018_006_UpgradeOriginTokenRole(t *testing.T) {
 		wantStatus  int
 		wantError   string // "": not checked
 		wantReached bool
+		upgrade     string // "": websocket
 	}{
-		{"/live/, project address, admin", "/live/x", support.ProjectURL, tokencheck.RoleAdmin, http.StatusSwitchingProtocols, "", true},
-		{"/live/, evil.test, admin", "/live/x", evil, tokencheck.RoleAdmin, http.StatusForbidden, "origin_not_allowed", false},
-		{"/live/, no origin, admin", "/live/x", "", tokencheck.RoleAdmin, http.StatusForbidden, "origin_not_allowed", false},
-		{"/offen/, evil.test, no token", "/offen/x", evil, "", http.StatusForbidden, "origin_not_allowed", false},
-		{"/live/, project address, no token", "/live/x", support.ProjectURL, "", http.StatusUnauthorized, "", false},
-		{"/live/, project address, user", "/live/x", support.ProjectURL, tokencheck.RoleUser, http.StatusForbidden, "forbidden", false},
+		{"/live/, project address, admin", "/live/x", support.ProjectURL, tokencheck.RoleAdmin, http.StatusSwitchingProtocols, "", true, ""},
+		{"/live/, evil.test, admin", "/live/x", evil, tokencheck.RoleAdmin, http.StatusForbidden, "origin_not_allowed", false, ""},
+		{"/live/, no origin, admin", "/live/x", "", tokencheck.RoleAdmin, http.StatusForbidden, "origin_not_allowed", false, ""},
+		{"/offen/, evil.test, no token", "/offen/x", evil, "", http.StatusForbidden, "origin_not_allowed", false, ""},
+		{"/live/, project address, no token", "/live/x", support.ProjectURL, "", http.StatusUnauthorized, "", false, ""},
+		{"/live/, project address, user", "/live/x", support.ProjectURL, tokencheck.RoleUser, http.StatusForbidden, "forbidden", false, ""},
+		{"/offen/, GET with Upgrade: h2c, no origin, no token", "/offen/x", "", "", 0, "", true, "h2c"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -80,12 +83,16 @@ func TestTC018_006_UpgradeOriginTokenRole(t *testing.T) {
 			address, fake := upgradeGateway(t)
 			c := support.Dial(t, address)
 
-			// when: a WebSocket upgrade request of the case
-			_, _ = c.Conn.Write([]byte(support.UpgradeRequest(tc.path, tc.origin, tokenOf(tc.role))))
+			// when: an upgrade request of the case (WebSocket unless the case names another)
+			request := support.UpgradeRequest(tc.path, tc.origin, tokenOf(tc.role))
+			if tc.upgrade != "" {
+				request = strings.Replace(request, "Upgrade: websocket", "Upgrade: "+tc.upgrade, 1)
+			}
+			_, _ = c.Conn.Write([]byte(request))
 			status, body := c.Answer(answerWait)
 
 			// then
-			if status != tc.wantStatus {
+			if tc.wantStatus != 0 && status != tc.wantStatus {
 				t.Fatalf("status %d, want %d", status, tc.wantStatus)
 			}
 			if tc.wantError != "" && !isError(body, tc.wantError) {
