@@ -36,7 +36,8 @@ Go-Repo mit der Version aus `go.mod`, sonst mit `@vX.Y.Z`).
   nicht als leerer Abschnitt: der Pfad geht kodiert an den Service (RabbitMQ nennt seinen Standard-vhost `%2F`); ergibt
   das Dekodieren `.` oder `..` als Teil (`%2E%2E%2Fa`), bleibt es 404; führt der dekodierte Pfad zu einem
   anderen Weg als der gesendete (`/svc/admin%2Fx` bei den Wegen `/svc/` und `/svc/admin/`), ebenfalls 404 — sonst wählte
-  das Gateway einen Weg ohne die Weg-Rollen, die ein Service mit eigener Dekodierung meint. Der Router der Services
+  das Gateway einen Weg ohne die Weg-Rollen, die ein Service mit eigener Dekodierung meint. Ein Abschnitt, der nur `%2F` ist, an einem Weg
+  mit Platzhalter (`/rq/{vhost}/{name}`, Anfrage `/rq/%2F/q`) ist darum 404 — solche Pfade über einen Präfix-Weg führen. Der Router der Services
   bleibt dabei: `%2F` ist dort 404.
 - **Auth-Service:** ein Inhalt mit einem Feld, das der Vertrag des Wegs nicht nennt (auch in anderer Groß- und
   Kleinschreibung), ist 400 `{"error": "invalid_request"}`; nichts ändert sich, ein Login zählt nicht als Fehlversuch.
