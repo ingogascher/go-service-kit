@@ -14,6 +14,7 @@ verdrahtet nur noch: Konfiguration, Routentabelle, Rollen-Set und seine Erweiter
 | `contracts`, `cmd/contracts` | schreibt die Events des Moduls in die Registry eines Vertrags-Repos (`sync`) bzw. vergleicht (`check`) |
 | `tokencheck` | Token-Prüfung, Routentabelle der Services (`Register`), Rollen-Set; `tokencheck/tokentest` für Tests |
 | `messaging`, `rabbitmqsetup`, `cmd/rabbitmq-setup` | Events über RabbitMQ: Outbox, Empfang, Aufbau aus der Registry |
+| `live` | Live-Kanal: Meldungen an angemeldete Browser als Server-Sent Events, Live-Events mit Rollen aus `LIVE_EVENTS` |
 | `overview`, `cmd/overview` | Generator der Übersicht unter `docs/overview/` und des Abdeckungsberichts |
 | `server`, `jsonhttp`, `observability`, `clientaddr`, `contracttest` | HTTP-Server, JSON-Antworten, Logs und Traces, Client-Adresse, Vertragstests |
 
@@ -100,6 +101,46 @@ Meldung nennt den Weg und die Einstellung.
 - **`Authorization` durchreichen** (`PassAuthorization: true`, **Vorgabe:** aus — das Gateway entfernt den Header):
   der `Authorization`-Header des Clients erreicht den Service (z. B. die Basic-Anmeldung der RabbitMQ-Oberfläche);
   das Token des Gateways bleibt im Cookie.
+- **Event-Streams** (`text/event-stream`): das Gateway reicht jede Zeile sofort weiter; der Stream bleibt offen über
+  Lesezeit und Leerlauf hinaus. Stoppt das Gateway, enden durchgereichte Event-Streams sofort (der Client bekommt ein
+  vollständiges Ende und verbindet neu), gewöhnliche Anfragen laufen bis zur Stoppfrist (10 s) zu Ende; läuft eine
+  länger, wird sie mit Ablauf der Frist abgebrochen und das Gateway endet mit Fehler. Der Ziel-Service beendet seine
+  Streams beim eigenen Stopp über `server.Stopping(ctx)` (Live-Kanal: von selbst).
+
+### Live-Kanal (`live.Hub`, Umgebung `LIVE_EVENTS`)
+Ein Service, über den angemeldete Browser Meldungen bekommen, ohne zu fragen (Server-Sent Events). Der Baustein bringt
+alles mit; der Service verdrahtet nur:
+
+```go
+events, err := live.EventsFromEnv(os.Getenv)            // LIVE_EVENTS
+hub, err := live.New(live.Config{Events: events, Roles: roles, Logger: logger})
+mux := jsonhttp.NewServeMux()
+err = tokencheck.Register(mux, verifier, []tokencheck.Route{
+	{Pattern: "GET /live/events", Roles: tokencheck.AllRoles, Handler: hub},
+})
+client := messaging.Connect(ctx, rabbitCfg)
+err = hub.Start(ctx, client)                            // prüft die Registry, abonniert die Live-Events
+err = server.Serve(ctx, logger, server.ListenAddress(os.Getenv), observability.Middleware(logger, mux))
+```
+
+- **Einstellung `LIVE_EVENTS`:** Einträge `<event>=<rolle>,<rolle>`, getrennt mit `;`, z. B.
+  `auth.user_changed.v1=admin; konto.angelegt.v1=admin,user`. Leer: kein Live-Event, die Kanäle bekommen nur
+  Lebenszeichen. Ein Event ohne Rolle, eine Rolle außerhalb des Rollen-Sets oder ein Event, für das die Registry den
+  Service nicht als Empfänger nennt (`Start`), hält den Start an; die Meldung nennt Event bzw. Rolle. Jedes Live-Event
+  braucht darum einen Eintrag des Service unter `consumers:` in der Registry.
+- **Kanal:** `200 text/event-stream`, `Cache-Control: no-cache`, `X-Accel-Buffering: no`. Gleich nach dem Öffnen und
+  spätestens alle 25 s ohne Meldung kommt ein Lebenszeichen (Kommentarzeile `: …`). Eine Meldung ist
+  `event: <name des Events>` und `data: <Inhalt des Events>` (ohne `id:`; nichts wird nachgeliefert). Sie geht binnen
+  1 s an jeden offenen Kanal, dessen Token eine der Rollen des Events trägt. Ohne gültiges Token 401 als JSON.
+- **Ende:** mit Ablauf des Tokens, mit dem der Kanal geöffnet wurde (der Browser verbindet neu, das Gateway erneuert das
+  Token); wenn die Verbindung mehr als 64 Meldungen nicht abgenommen hat (nur dieser Kanal); beim Stoppen des Servers
+  (`server.Serve` endet dann ohne Fehler vor der Stoppfrist).
+- **Events:** von vor dem Start des Service erreichen keinen Kanal (bestätigt, nicht weitergereicht); ein Inhalt ohne
+  JSON geht in die Dead-Letter-Queue. Das Log nennt keine Inhalte von Events.
+- **Eine Instanz:** Der Service läuft in einer Instanz. Mehrere teilen sich die Zustellungen der Queue (jede Meldung an
+  genau eine), jeder Browser bekäme nur einen Teil der Meldungen.
+- **Vertrag:** den Weg mit der Antwortart `text/event-stream` beschreiben; `contracttest.API.CheckEventStream` prüft
+  Status und Antwortart einer Antwort.
 
 ### Eigene Passwortregel (`auth.Options.PasswordRule`)
 - **Vorgabe:** keine; es gelten nur die Passwortregeln (12–128 Zeichen, nicht gleich dem Namen).

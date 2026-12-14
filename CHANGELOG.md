@@ -2,6 +2,31 @@
 
 Je Version: geänderte Migrationen, Wege und Events — oder dass sich nichts davon ändert.
 
+## v0.5.0
+
+Live-Kanal als Baustein, Stoppen mit offenen Event-Streams, Vertragstest für Event-Streams (Vorhaben 019).
+
+- **Migrationen:** keine.
+- **Wege:**
+  - Neues Paket `live`: der Live-Kanal eines Service (Server-Sent Events, `text/event-stream`). `live.Hub` ist ein
+    `http.Handler` hinter der Token-Prüfung (`tokencheck.Register`, Weg mit den Rollen des Rollen-Sets); ohne Token 401
+    als JSON. Der Kanal bekommt die Live-Events des Projekts (`LIVE_EVENTS`, je Event die Rollen), die zur Rolle des
+    Tokens passen, als Meldung `event: <name>` / `data: <Inhalt>`; ein Lebenszeichen (Kommentarzeile) gleich nach dem
+    Öffnen und spätestens alle 25 s; er endet mit dem Ablauf des Tokens, bei mehr als 64 Meldungen Rückstand und beim
+    Stoppen des Servers. Events von vor dem Start erreicht kein Kanal; Inhalt ohne JSON geht in die Dead-Letter-Queue.
+    Der Start bricht ab, wenn ein Live-Event keine Rolle oder eine Rolle außerhalb des Rollen-Sets nennt oder die
+    Registry den Service nicht als Empfänger nennt (Meldung nennt Event bzw. Rolle).
+  - Gateway: Stoppt es, enden durchgereichte Event-Streams (`text/event-stream`) sofort, gewöhnliche Anfragen laufen
+    bis zur Stoppfrist (10 s) zu Ende; ohne länger laufende Anfrage endet es ohne Fehler (bisher hielt ein offener
+    Stream den Stopp die volle Frist auf und endete mit Fehler).
+  - `server`: jede Anfrage trägt das Stoppsignal des Servers (`server.Stopping(ctx)`); `server.Serve` nimmt Optionen,
+    `server.WithStopTimeout(d)` (Vorgabe 10 s); nach Ablauf der Frist schließt `Serve` die übrigen Verbindungen und
+    endet mit Fehler (wie bisher mit Fehler; die Verbindungen schloss bisher erst das Ende des Prozesses).
+- **Events:** keine Änderung an Events; neu `messaging.Client.CheckQueue` (prüft, ob die eigene Queue eines Events
+  besteht).
+- **Vertragstest:** `contracttest.API.CheckEventStream(t, route, status, contentType)` prüft eine Antwort, die der
+  Vertrag als `text/event-stream` beschreibt, auf Status und Antwortart; die Meldung nennt Weg und Antwortart.
+
 ## v0.4.0
 
 Der Link auf den Service-Graph im Einstieg der Übersicht führt über das Gateway (Vorhaben 018, S-037): Grafana liegt
