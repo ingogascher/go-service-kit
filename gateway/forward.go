@@ -188,8 +188,9 @@ func (g *Gateway) reverseProxy(target *url.URL) *httputil.ReverseProxy {
 			pr.Out.Host = target.Host
 			pr.Out.Header.Set("X-Forwarded-For", pr.In.Header.Get("X-Forwarded-For"))
 		},
-		Transport:    observability.Transport(nil),
-		ErrorHandler: g.upstreamFailed,
+		Transport:      observability.Transport(nil),
+		ErrorHandler:   g.upstreamFailed,
+		ModifyResponse: endEventStreamOnStop,
 	}
 }
 
