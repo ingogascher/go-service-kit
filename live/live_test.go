@@ -49,7 +49,7 @@ func TestTC019_001_StartCheckOfTheLiveEvents(t *testing.T) {
 // 019 TC-003 — a live event goes within 1 s as one message (type = the subscribed event, data = body) to the open
 // channels of its roles — the type its sender gave it decides neither; a body that is no JSON is unreadable; an event
 // from before the start reaches no channel (S-005, S-006, S-007).
-func TestTC019_003_DeliveryOfALiveEvent(t *testing.T) {
+func TestTC019_003_DeliveryOfALiveEvent(t *testing.T) { //nolint:gocyclo // one table of cases, each with its own check
 	both := []tokencheck.Role{tokencheck.RoleAdmin, tokencheck.RoleUser}
 	cases := []struct {
 		name           string
