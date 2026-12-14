@@ -2,6 +2,39 @@
 
 Je Version: geänderte Migrationen, Wege und Events — oder dass sich nichts davon ändert.
 
+## v0.3.0
+
+Das Gateway prüft die Rolle je Weg und kennt Ausnahmen je Weg (Vorhaben 018). Neue Felder an `gateway.Route`;
+eine Routentabelle ohne sie verhält sich wie bisher, bis auf `X-Forwarded-Prefix`, Herkunft bei Upgrade-Anfragen und
+den gestreamten Inhalt.
+
+- **Migrationen:** keine.
+- **Wege:**
+  - Gateway, Weg-Rollen (`Route.Roles`): ein gültiges Token einer anderen Rolle bekommt 403 `{"error": "forbidden"}`,
+    kein Service wird erreicht; nach dem Erneuern entscheidet die Rolle des neuen Tokens (403, das neue Token wird
+    trotzdem als Cookie gesetzt). Ohne Weg-Rollen wie bisher. Eine Weg-Rolle außerhalb des Rollen-Sets oder ein
+    öffentlicher Weg mit Weg-Rollen hält den Start an.
+  - Gateway, Präfix-Wege (`Route.StripPrefix`): der Service erhält den Pfad ohne das Präfix (genau das Präfix: `/`) und
+    `X-Forwarded-Prefix` mit dem Präfix; ein Präfix-Weg ohne abschließenden `/` hält den Start an.
+  - Gateway: einen `X-Forwarded-Prefix` des Clients erhält kein Service mehr, an keinem Weg (bisher durchgereicht).
+  - Gateway: ein prozent-kodierter Schrägstrich (`%2F`) in einem Abschnitt geht kodiert an den Service, auch an einem
+    Präfix-Weg (bisher 404); was dekodiert `.` oder `..` ergibt, bleibt 404. Der Router der Services bleibt bei 404
+    (`jsonhttp.ServeMux.EncodedSlashes`, nur im Gateway gesetzt).
+  - Gateway, Upgrade-Anfragen (WebSocket): nur mit der Projektadresse als `Origin`, auch an öffentlichen Wegen; sonst
+    403 `{"error": "origin_not_allowed"}` (bisher ohne Prüfung durchgereicht). Token und Weg-Rollen wie bei jeder
+    Anfrage; die umgestellte Verbindung bleibt offen wie bisher.
+  - Gateway, Grenze je Weg (`Route.MaxBodyBytes`, Vorgabe die Grenze des Gateways, 1 MiB): der Inhalt geht gestreamt
+    an den Service statt ganz gepuffert. Angegebene Länge über der Grenze: 413 vorab wie bisher; ohne Länge: 413,
+    solange der Service nicht geantwortet hat. Ein Inhalt, den der Client nicht vollständig liefert, endet weiter mit
+    400 `{"error": "body_unreadable"}`.
+  - Gateway, Lesezeit je Weg (`Route.ReadTimeout`, Vorgabe die Lesezeit des Servers, 15 s); der Kopf bleibt bei 10 s.
+  - Gateway, `Authorization` je Weg (`Route.PassAuthorization`, Vorgabe aus: der Header wird wie bisher entfernt).
+  - Eine Grenze oder Lesezeit ≤ 0 an einem Weg hält den Start an; jede Meldung nennt Weg und Einstellung.
+- **Events:** keine Änderung.
+- **Übersicht:** die Wege-Tabelle des Gateways nennt als Zugang „öffentlich“, „Token“ oder die Weg-Rollen (nicht
+  lesbar: „Lücke: Rollen nicht lesbar“) und in der neuen Spalte *Ausnahmen* Präfix, Grenze, Lesezeit und
+  durchgereichtes `Authorization`.
+
 ## v0.2.1
 
 Die CI behält das Token des Laufs nicht im Checkout (Vorhaben 014).

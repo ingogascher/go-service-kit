@@ -8,7 +8,7 @@ verdrahtet nur noch: Konfiguration, Routentabelle, Rollen-Set und seine Erweiter
 
 | Paket | Inhalt |
 |---|---|
-| `gateway` | API-Gateway: Weiterleiten nach Routentabelle, Token-Prüfung, Erneuern, Herkunft, Größe, Client-Adresse; `gateway.Main(gateway.Project{…})` |
+| `gateway` | API-Gateway: Weiterleiten nach Routentabelle, Token-Prüfung, Rolle je Weg, Erneuern, Herkunft, Präfix-Wege, WebSocket, Grenze und Lesezeit je Weg, Client-Adresse; `gateway.Main(gateway.Project{…})` |
 | `auth` | Auth-Service: Login, Erneuern, Logout, eigener Benutzer, Passwort, Benutzerverwaltung, Benutzer-Events; `auth.Main(auth.Options{…})` |
 | `auth/events` | eingebettetes Event-Schema `auth.user_changed.v1` mit Beispielen und Gegenbeispielen |
 | `contracts`, `cmd/contracts` | schreibt die Events des Moduls in die Registry eines Vertrags-Repos (`sync`) bzw. vergleicht (`check`) |
@@ -32,6 +32,10 @@ Go-Repo mit der Version aus `go.mod`, sonst mit `@vX.Y.Z`).
   antwortet auf einen Pfad mit leerem Abschnitt (`//`), einem Abschnitt `.` oder `..` (auch prozent-kodiert) oder auf
   die Wurzel eines Teilbaums ohne Schrägstrich (`/notizen` zu `GET /notizen/`) mit 404 `{"error": "not_found"}` statt
   mit einer Weiterleitung; kein Weg läuft. Nennt die Routentabelle den Pfad ohne Schrägstrich selbst, wird er bedient.
+  Im Gateway (`jsonhttp.ServeMux.EncodedSlashes`) zählt ein prozent-kodierter Schrägstrich (`%2F`) in einem Abschnitt
+  nicht als leerer Abschnitt: der Pfad geht kodiert an den Service (RabbitMQ nennt seinen Standard-vhost `%2F`); ergibt
+  das Dekodieren `.` oder `..` als Teil (`%2E%2E%2Fa`), bleibt es 404. Der Router der Services bleibt dabei: `%2F`
+  ist dort 404.
 - **Auth-Service:** ein Inhalt mit einem Feld, das der Vertrag des Wegs nicht nennt (auch in anderer Groß- und
   Kleinschreibung), ist 400 `{"error": "invalid_request"}`; nichts ändert sich, ein Login zählt nicht als Fehlversuch.
   Jede Antwort 429 der Login-Bremse (Login, eigenes Passwort) trägt `Retry-After` mit den Sekunden bis zur Freigabe.
@@ -46,13 +50,50 @@ Jeder Punkt hat eine Vorgabe; ein Fehler in der Angabe hält die Komponente beim
   bzw. Service nicht, die Meldung nennt den Namen. Der Auth-Service braucht `admin` (Benutzerverwaltung).
 - Ein Token mit einer Rolle außerhalb des Sets ist ungültig (401). Hat ein Benutzer in der Datenbank eine Rolle
   außerhalb des Sets, startet der Auth-Service nicht; die Meldung nennt die Rolle, keinen Benutzer.
-- Jede Komponente bekommt dasselbe Set; das Gateway entscheidet nie nach der Rolle.
+- Jede Komponente bekommt dasselbe Set. Das Gateway entscheidet nach der Rolle nur an Wegen mit Weg-Rollen
+  (*Wege des Gateways*).
 
 ### Routentabelle (`gateway.Project.Routes`, `[]tokencheck.Route`)
 - Ein Weg ist öffentlich (`Public: true`, ohne Token-Prüfung) oder nennt Rollen; ohne Angabe, mit beidem, mit einer
   Rolle außerhalb des Sets oder doppelt: `Register` gibt einen Fehler mit dem Weg, der Service startet nicht.
 - Gateway: ein Weg ohne Methode, Pfad oder Ziel-Service, ein doppelter Weg (Methode und Pfad) oder ein Ziel-Service
-  ohne gültige Adresse mit Host (`<NAME>_URL`) hält den Start an; die Meldung nennt den Weg bzw. den Service.
+  ohne gültige Adresse mit Host (`<NAME>_URL`) hält den Start an; die Meldung nennt den Weg bzw. den Service. Rollen,
+  Präfix und Ausnahmen je Weg: *Wege des Gateways*.
+
+### Wege des Gateways (`gateway.Route`)
+Jeder Weg hat Methode, Pfad (Syntax von `http.ServeMux`; ein abschließender `/` deckt den Teilbaum) und Ziel-Service;
+die übrigen Felder sind Ausnahmen mit Vorgabe. Jeder Fehler in einer Angabe hält das Gateway beim Start an, die
+Meldung nennt den Weg und die Einstellung.
+
+- **Zugang:** `Public: true` — ohne Token. Ohne Angabe ein angemeldeter Weg: jede Rolle des Rollen-Sets mit gültigem
+  Token. `Roles: []tokencheck.Role{…}` — Weg-Rollen, eine davon genügt: ein gültiges Token einer anderen Rolle bekommt
+  403 `{"error": "forbidden"}`, ohne gültiges Token wie am angemeldeten Weg (401 bzw. Erneuern). Wird das Token
+  erneuert, entscheidet die Rolle des neuen; ist sie keine der Weg-Rollen, kommt 403, und das neue Token wird
+  trotzdem als Cookie gesetzt. Eine Weg-Rolle außerhalb des Rollen-Sets oder ein öffentlicher Weg mit Weg-Rollen hält
+  den Start an. Regel: Das Gateway prüft die Rolle, wo eine Rolle bzw. feste Gruppe für den ganzen Weg entscheidet;
+  behandelt ein Service Rollen auf demselben Weg unterschiedlich oder braucht er Daten des Benutzers, prüft er das
+  Token selbst, und sein Weg bleibt angemeldet.
+- **Präfix-Weg** (`StripPrefix: true`, **Vorgabe:** aus): der Service erhält den Pfad ohne den Pfad des Wegs
+  (`/admin/doku/a?q=1` an `GET /admin/doku/` → `/a?q=1`; genau das Präfix → `/`), die Query bleibt, und
+  `X-Forwarded-Prefix` nennt das abgeschnittene Präfix (`/admin/doku`). Ein Präfix-Weg muss ein Teilbaum sein (Pfad
+  endet auf `/`), sonst startet das Gateway nicht. Einen `X-Forwarded-Prefix` des Clients erhält kein Service, an
+  keinem Weg. Ohne `StripPrefix` gehen Pfad und Query unverändert weiter.
+- **Upgrade-Anfragen (WebSocket):** das Gateway reicht sie an den Service durch; die umgestellte Verbindung bleibt
+  offen, solange Client und Service sie halten, auch über die Lesezeit hinaus. Angenommen wird sie nur mit der
+  Projektadresse als `Origin` — auch an einem öffentlichen Weg; fremde oder fehlende Herkunft: 403
+  `{"error": "origin_not_allowed"}`. Token und Weg-Rollen prüft das Gateway wie bei jeder Anfrage an den Weg.
+- **Grenze für den Inhalt** (`MaxBodyBytes: new(int64(256 << 20))`, **Vorgabe:** nil — die Grenze des Gateways,
+  `GATEWAY_MAX_BODY_BYTES`, 1 MiB): der Inhalt geht gestreamt an den Service, das Gateway hält ihn nicht im Speicher.
+  Nennt die Anfrage eine größere Länge: 413 `{"error": "body_too_large"}`, kein Service wird erreicht. Ohne Länge
+  (stückweise) und über der Grenze: 413, solange der Service noch nicht geantwortet hat; der Service erhält keinen
+  vollständigen Inhalt. Eine Grenze ≤ 0 hält den Start an.
+- **Lesezeit** (`ReadTimeout: new(5 * time.Minute)`, **Vorgabe:** nil — die Lesezeit des Servers, 15 s für Kopf und
+  Inhalt): so lange darf der Inhalt einer Anfrage an den Weg brauchen. Braucht er länger, endet die Anfrage mit einem
+  Fehler (400 `{"error": "body_unreadable"}`, sofern die Verbindung noch eine Antwort annimmt), der Service erhält
+  keinen vollständigen Inhalt. Der Kopf muss weiter binnen 10 s ankommen. Eine Lesezeit ≤ 0 hält den Start an.
+- **`Authorization` durchreichen** (`PassAuthorization: true`, **Vorgabe:** aus — das Gateway entfernt den Header):
+  der `Authorization`-Header des Clients erreicht den Service (z. B. die Basic-Anmeldung der RabbitMQ-Oberfläche);
+  das Token des Gateways bleibt im Cookie.
 
 ### Eigene Passwortregel (`auth.Options.PasswordRule`)
 - **Vorgabe:** keine; es gelten nur die Passwortregeln (12–128 Zeichen, nicht gleich dem Namen).
