@@ -64,6 +64,7 @@ var StandardToken = tokentest.Sign(tokentest.K1, tokentest.Standard())
 // Recorded is a request that reached a fake.
 type Recorded struct {
 	Method string
+	URI    string // the request target as sent (escaped path and query)
 	Path   string
 	Header http.Header
 	Body   []byte
@@ -77,7 +78,7 @@ type recorder struct {
 
 func (r *recorder) record(req *http.Request) Recorded {
 	body, _ := io.ReadAll(req.Body)
-	rec := Recorded{Method: req.Method, Path: req.URL.Path, Header: req.Header.Clone(), Body: body}
+	rec := Recorded{Method: req.Method, URI: req.RequestURI, Path: req.URL.Path, Header: req.Header.Clone(), Body: body}
 	if c, err := req.Cookie(tokencheck.CookieName); err == nil {
 		rec.Cookie = c.Value
 	}
@@ -101,7 +102,9 @@ func (r *recorder) Reset() { r.mu.Lock(); r.requests = nil; r.mu.Unlock() }
 type AuthFake struct {
 	recorder
 	Server        *httptest.Server
-	RefreshStatus int // status of /auth/refresh; 200 renews to T2
+	RefreshStatus int // status of /auth/refresh; 200 renews to RefreshToken
+	// RefreshToken is the token a renewal hands out ("": T2).
+	RefreshToken string
 	// LoginAnswer replaces the answer to /auth/login (Status 0: as usual).
 	LoginAnswer Answer
 }
@@ -161,7 +164,11 @@ func (a *AuthFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, a.RefreshStatus, errorInvalid)
 			return
 		}
-		tokenCookie(w, T2)
+		token := T2
+		if a.RefreshToken != "" {
+			token = a.RefreshToken
+		}
+		tokenCookie(w, token)
 		writeJSON(w, http.StatusOK, userAnna)
 	case "POST /auth/logout":
 		fakeCookies.Clear(w)

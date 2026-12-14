@@ -1,8 +1,10 @@
 package gateway_test
 
 import (
+	"encoding/json"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"strings"
@@ -99,20 +101,64 @@ func TestTC012_011_NoStartWithContradictoryRouteTable(t *testing.T) {
 	}
 }
 
-// 012 TC-012 — the gateway does not decide by role (S-020).
-func TestTC012_012_NoDecisionByRole(t *testing.T) {
-	// given: the role set of the test project (admin, user, editor); a gateway with a route that is not public
-	s := support.NewGateway(t, support.WithConfig(func(c *gateway.Config) {
-		c.Roles = []tokencheck.Role{tokencheck.RoleAdmin, tokencheck.RoleUser, "editor"}
-	}))
-	token := tokentest.Sign(tokentest.K1, tokentest.Standard().With("role", "editor"))
+// projectRoles is the role set of the test project: admin, user, editor.
+var projectRoles = []tokencheck.Role{tokencheck.RoleAdmin, tokencheck.RoleUser, "editor"}
 
-	// when: a request with a valid token of the role editor
-	s.Do(support.Request(http.MethodGet, "/service-a/identity", token, nil))
-
-	// then
-	got := s.Service.Requests()
-	if len(got) != 1 || got[0].Cookie != token {
-		t.Fatalf("service got %d requests (%v), want one with the token", len(got), got)
+// tokenOf is a valid token of the role ("" no token).
+func tokenOf(role tokencheck.Role) string {
+	if role == "" {
+		return ""
 	}
+	return tokentest.Sign(tokentest.K1, tokentest.Standard().With("role", string(role)))
+}
+
+// 018 TC-001 (ersetzt 012 TC-012) — the roles of a route decide; a signed-in route lets every role of the role set
+// through (S-001, S-002).
+func TestTC018_001_RouteRolesDecide(t *testing.T) {
+	cases := []struct {
+		name        string
+		routeRoles  []tokencheck.Role
+		tokenRole   tokencheck.Role // "": no token
+		wantStatus  int
+		wantReached bool
+	}{
+		{"roles admin, token admin", []tokencheck.Role{tokencheck.RoleAdmin}, tokencheck.RoleAdmin, http.StatusOK, true},
+		{"roles admin and editor, token editor", []tokencheck.Role{tokencheck.RoleAdmin, "editor"}, "editor", http.StatusOK, true},
+		{"roles admin, token user", []tokencheck.Role{tokencheck.RoleAdmin}, tokencheck.RoleUser, http.StatusForbidden, false},
+		{"roles admin, no token", []tokencheck.Role{tokencheck.RoleAdmin}, "", http.StatusUnauthorized, false},
+		{"no roles (signed-in route), token editor", nil, "editor", http.StatusOK, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// given: the role set of the test project; a route to the fake service with the roles of the case
+			s := support.NewGateway(t, support.WithConfig(func(c *gateway.Config) { c.Roles = projectRoles }), support.WithRoutes(
+				gateway.Route{Method: http.MethodGet, Path: "/service-a/", Upstream: support.UpstreamService, Roles: tc.routeRoles},
+			))
+			token := tokenOf(tc.tokenRole)
+
+			// when: a GET request to the route with the token of the case
+			w := s.Do(support.Request(http.MethodGet, examplePath, token, nil))
+
+			// then
+			got := s.Service.Requests()
+			if w.Code != tc.wantStatus {
+				t.Fatalf("status %d, want %d", w.Code, tc.wantStatus)
+			}
+			if tc.wantReached && (len(got) != 1 || got[0].Cookie != token) {
+				t.Fatalf("service got %d requests (%v), want one with the token", len(got), got)
+			}
+			if !tc.wantReached && len(got) != 0 {
+				t.Fatalf("service got %d requests, want none", len(got))
+			}
+			if tc.wantStatus == http.StatusForbidden && !isError(w.Body.String(), "forbidden") {
+				t.Fatalf("body %q, want {\"error\": \"forbidden\"}", w.Body.String())
+			}
+		})
+	}
+}
+
+// isError: the body is exactly {"error": code}.
+func isError(body, code string) bool {
+	var got map[string]any
+	return json.Unmarshal([]byte(body), &got) == nil && maps.Equal(got, map[string]any{"error": code})
 }
