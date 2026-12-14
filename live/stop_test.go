@@ -8,6 +8,9 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -59,35 +62,97 @@ func streamOver(t *testing.T, address, token string) (bool, <-chan struct{}) {
 	return err == nil, ended
 }
 
-// 019 TC-007 — when the service stops, its live channels end at once and the server returns without an error before
-// the stop timeout (S-013, S-014).
+// blockingWriter is the writer of a live channel on the server whose connection takes nothing more once blocked: a
+// write waits until the write deadline is set to a time that has passed, as on a connection with a full buffer.
+type blockingWriter struct {
+	http.ResponseWriter
+	mu       sync.Mutex
+	blocked  bool
+	hanging  chan struct{} // closed when a write waits
+	released chan struct{} // closed when the write deadline has passed
+	hang     sync.Once
+	release  sync.Once
+}
+
+func newBlockingWriter(w http.ResponseWriter) *blockingWriter {
+	return &blockingWriter{ResponseWriter: w, hanging: make(chan struct{}), released: make(chan struct{})}
+}
+
+func (w *blockingWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	blocked := w.blocked
+	w.mu.Unlock()
+	if !blocked {
+		return w.ResponseWriter.Write(p)
+	}
+	w.hang.Do(func() { close(w.hanging) })
+	<-w.released
+	return 0, os.ErrDeadlineExceeded
+}
+
+func (w *blockingWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+// SetWriteDeadline lets a waiting write fail when the deadline has passed and sets it on the connection.
+func (w *blockingWriter) SetWriteDeadline(t time.Time) error {
+	if !t.IsZero() && !t.After(time.Now()) {
+		w.release.Do(func() { close(w.released) })
+	}
+	return http.NewResponseController(w.ResponseWriter).SetWriteDeadline(t)
+}
+
+// block lets every further write wait.
+func (w *blockingWriter) block() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.blocked = true
+}
+
+// 019 TC-007 — when the service stops, its live channels end at once — also one whose writer hangs on a connection
+// that takes nothing more — and the server returns without an error before the stop timeout (S-013, S-014).
 func TestTC019_007_StoppingTheLiveService(t *testing.T) {
-	// given: a service with the hub (behind the token check) on the server of the module; two open live channels
+	// given: a service with the hub (behind the token check) on the server of the module; two open live channels; the
+	// writer of the second is blocked and hangs on a message
 	clock := newClock(noon)
 	v := verifier(t, clock)
-	hub, err := live.New(live.Config{Events: live.Events{eventAB: {tokencheck.RoleAdmin}}, Clock: clock})
-	if err != nil {
-		t.Fatalf("given: hub not set up: %v", err)
-	}
+	hub := newHub(t, clock, live.Events{eventAB: {tokencheck.RoleAdmin, tokencheck.RoleUser}})
+	second := make(chan *blockingWriter, 1)
+	var requests atomic.Int32
+	handler := tokencheck.RequireRoles(v, tokencheck.AllRoles...)(hub)
 	mux := http.NewServeMux()
-	mux.Handle("GET /live/events", tokencheck.RequireRoles(v, tokencheck.AllRoles...)(hub))
+	mux.Handle("GET /live/events", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if requests.Add(1) == 2 {
+			bw := newBlockingWriter(w)
+			second <- bw
+			w = bw
+		}
+		handler.ServeHTTP(w, r)
+	}))
 	address := freeAddress(t)
 	ctx, stop := context.WithCancel(t.Context())
 	defer stop()
 	served := make(chan error, 1)
 	go func() { served <- server.Serve(ctx, slog.New(slog.NewJSONHandler(&bytes.Buffer{}, nil)), address, mux) }()
 	firstOpen, first := streamOver(t, address, tokenOf(clock, tokencheck.RoleAdmin, 30*time.Minute))
-	secondOpen, second := streamOver(t, address, tokenOf(clock, tokencheck.RoleUser, 30*time.Minute))
+	secondOpen, secondEnded := streamOver(t, address, tokenOf(clock, tokencheck.RoleUser, 30*time.Minute))
+	writer := <-second
+	writer.block()
+	_ = deliver(hub, delivery(eventAB, `{"x":1}`, noon))
+	hanging := false
+	select {
+	case <-writer.hanging:
+		hanging = true
+	case <-time.After(wait):
+	}
 
 	// when
 	stopped := time.Now()
 	stop()
 
 	// then
-	if !firstOpen || !secondOpen {
-		t.Fatalf("before the stop: first open %v, second open %v; want both open (keep-alive received)", firstOpen, secondOpen)
+	if !firstOpen || !secondOpen || !hanging {
+		t.Fatalf("before the stop: first open %v, second open %v, its writer hanging %v; want all", firstOpen, secondOpen, hanging)
 	}
-	for i, ended := range []<-chan struct{}{first, second} {
+	for i, ended := range []<-chan struct{}{first, secondEnded} {
 		select {
 		case <-ended:
 		case <-time.After(time.Until(stopped.Add(time.Second))):

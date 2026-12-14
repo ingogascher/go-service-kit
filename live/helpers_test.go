@@ -3,6 +3,7 @@ package live_test
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -19,6 +20,9 @@ import (
 
 // eventAB is the live event of the tests.
 const eventAB = "a.b.v1"
+
+// eventCD is the second live event of the tests.
+const eventCD = "c.d.v1"
 
 // wait is how long a test waits for something that should come (a message, the end of a channel).
 const wait = time.Second
@@ -87,13 +91,37 @@ func verifier(t *testing.T, clock live.Clock) *tokencheck.Verifier {
 	return v
 }
 
-// newHub sets the hub up with the live events on the clock (role set of tokentest: admin, user, guest).
+// subscriber is the messaging client of the hub in the tests: it has a queue for every event and keeps the handler
+// each event was subscribed with.
+type subscriber struct {
+	mu       sync.Mutex
+	handlers map[string]messaging.Handler
+}
+
+func (s *subscriber) CheckQueue(context.Context, string) error { return nil }
+
+func (s *subscriber) Subscribe(event string, h messaging.Handler) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.handlers[event] = h
+}
+
+// subscriptions are the subscribers of the started hubs.
+var subscriptions sync.Map // *live.Hub → *subscriber
+
+// newHub sets the hub up with the live events on the clock (role set of tokentest: admin, user, guest) and starts it
+// on a subscriber of the test.
 func newHub(t *testing.T, clock live.Clock, events live.Events) *live.Hub {
 	t.Helper()
 	hub, err := live.New(live.Config{Events: events, Clock: clock})
 	if err != nil {
 		t.Fatalf("given: hub not set up: %v", err)
 	}
+	s := &subscriber{handlers: map[string]messaging.Handler{}}
+	if err := hub.Start(t.Context(), s); err != nil {
+		t.Fatalf("given: hub not started: %v", err)
+	}
+	subscriptions.Store(hub, s)
 	return hub
 }
 
@@ -119,6 +147,8 @@ type frame struct {
 	comment bool
 	event   string
 	data    string
+	// other counts the lines of a message that are neither type nor data (nor a comment).
+	other int
 }
 
 // messages are the frames that are messages.
@@ -143,11 +173,13 @@ func comments(frames []frame) int {
 	return n
 }
 
-// parseFrame reads one frame (its lines without the blank line that ends it).
+// parseFrame reads one frame (its lines without the blank line that ends it) as a browser does: CRLF, LF and a single
+// CR each end a line; several data lines are joined with LF.
 func parseFrame(raw string) frame {
 	var f frame
 	f.comment = true
-	for _, line := range strings.Split(raw, "\n") {
+	var data []string
+	for _, line := range strings.Split(strings.ReplaceAll(strings.ReplaceAll(raw, "\r\n", "\n"), "\r", "\n"), "\n") {
 		switch {
 		case strings.HasPrefix(line, ":"):
 		case strings.HasPrefix(line, "event:"):
@@ -155,11 +187,13 @@ func parseFrame(raw string) frame {
 			f.event = strings.TrimSpace(strings.TrimPrefix(line, "event:"))
 		case strings.HasPrefix(line, "data:"):
 			f.comment = false
-			f.data = strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+			data = append(data, strings.TrimPrefix(strings.TrimPrefix(line, "data:"), " "))
 		case line != "":
 			f.comment = false
+			f.other++
 		}
 	}
+	f.data = strings.Join(data, "\n")
 	return f
 }
 
@@ -329,7 +363,21 @@ func delivery(name, body string, occurred time.Time) messaging.Delivery {
 	return messaging.Delivery{ID: "e-" + body, Name: name, OccurredAt: occurred, Attempt: 1, Body: []byte(body)}
 }
 
-// deliver hands the delivery to the hub.
+// deliver hands the delivery to the hub on the subscription of its event.
 func deliver(hub *live.Hub, d messaging.Delivery) error {
-	return hub.Deliver(context.Background(), d)
+	return deliverOn(hub, d.Name, d)
+}
+
+// deliverOn hands the delivery to the hub as it arrives on the subscription of the event — whatever type its sender
+// gave it.
+func deliverOn(hub *live.Hub, event string, d messaging.Delivery) error {
+	s, _ := subscriptions.Load(hub)
+	sub := s.(*subscriber)
+	sub.mu.Lock()
+	h, ok := sub.handlers[event]
+	sub.mu.Unlock()
+	if !ok {
+		return fmt.Errorf("no subscription of %s", event)
+	}
+	return h(context.Background(), d)
 }

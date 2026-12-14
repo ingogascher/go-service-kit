@@ -1,7 +1,9 @@
 package live_test
 
 import (
+	"encoding/json"
 	"errors"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -44,37 +46,43 @@ func TestTC019_001_StartCheckOfTheLiveEvents(t *testing.T) {
 	}
 }
 
-// 019 TC-003 — a live event goes within 1 s as one message (type = event, data = body) to the open channels of its
-// roles; a body that is no JSON is unreadable; an event from before the start reaches no channel (S-005, S-006, S-007).
+// 019 TC-003 — a live event goes within 1 s as one message (type = the subscribed event, data = body) to the open
+// channels of its roles — the type its sender gave it decides neither; a body that is no JSON is unreadable; an event
+// from before the start reaches no channel (S-005, S-006, S-007).
 func TestTC019_003_DeliveryOfALiveEvent(t *testing.T) {
+	both := []tokencheck.Role{tokencheck.RoleAdmin, tokencheck.RoleUser}
 	cases := []struct {
 		name           string
 		body           string
+		sentAs         string // the type the sender gave the delivery
 		occurred       time.Time
 		open           []tokencheck.Role
-		wantAdmin      int // messages the admin channel gets
+		wantAdmin      int    // messages the admin channel gets
+		wantJSON       string // "": data equal to the body; else data equal as JSON to it, no line outside data:
 		wantUnreadable bool
 	}{
-		{"JSON, 12:00:00, admin and user open", `{"x":1}`, noon, []tokencheck.Role{tokencheck.RoleAdmin, tokencheck.RoleUser}, 1, false},
-		{"JSON, 12:00:00, no channel open", `{"x":1}`, noon, nil, 0, false},
-		{"no JSON, 12:00:00, admin open", `kein json`, noon, []tokencheck.Role{tokencheck.RoleAdmin}, 0, true},
-		{"JSON, 11:59:59, admin open", `{"x":1}`, noon.Add(-time.Second), []tokencheck.Role{tokencheck.RoleAdmin}, 0, false},
+		{"JSON, 12:00:00, admin and user open", `{"x":1}`, eventAB, noon, both, 1, "", false},
+		{"JSON, 12:00:00, no channel open", `{"x":1}`, eventAB, noon, nil, 0, "", false},
+		{"no JSON, 12:00:00, admin open", `kein json`, eventAB, noon, []tokencheck.Role{tokencheck.RoleAdmin}, 0, "", true},
+		{"JSON with a single CR in its white space, 12:00:00, admin open", "{\"x\":\r1}", eventAB, noon, []tokencheck.Role{tokencheck.RoleAdmin}, 1, `{"x":1}`, false},
+		{"JSON sent as c.d.v1, 12:00:00, admin and user open", `{"x":1}`, eventCD, noon, both, 1, "", false},
+		{"JSON, 11:59:59, admin open", `{"x":1}`, eventAB, noon.Add(-time.Second), []tokencheck.Role{tokencheck.RoleAdmin}, 0, "", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			// given: live event a.b.v1 → admin; the hub started at 12:00:00; the open channels of the case (each has
-			// its keep-alive)
+			// given: live events a.b.v1 → admin and c.d.v1 → user; the hub started at 12:00:00; the open channels of
+			// the case (each has its keep-alive)
 			clock := newClock(noon)
 			v := verifier(t, clock)
-			hub := newHub(t, clock, live.Events{eventAB: {tokencheck.RoleAdmin}})
+			hub := newHub(t, clock, live.Events{eventAB: {tokencheck.RoleAdmin}, eventCD: {tokencheck.RoleUser}})
 			channels := map[tokencheck.Role]*channel{}
 			for _, role := range tc.open {
 				channels[role] = open(t, hub, v, tokenOf(clock, role, 30*time.Minute))
 				channels[role].waitFrames(1, wait)
 			}
 
-			// when
-			err := deliver(hub, delivery(eventAB, tc.body, tc.occurred))
+			// when: the delivery arrives on the subscription of a.b.v1
+			err := deliverOn(hub, eventAB, delivery(tc.sentAs, tc.body, tc.occurred))
 
 			// then
 			if tc.wantUnreadable && !errors.Is(err, messaging.ErrUnreadable) {
@@ -90,17 +98,30 @@ func TestTC019_003_DeliveryOfALiveEvent(t *testing.T) {
 				if len(got) != tc.wantAdmin {
 					t.Fatalf("admin got %d messages %v; want %d", len(got), got, tc.wantAdmin)
 				}
-				if tc.wantAdmin == 1 && (got[0].event != eventAB || got[0].data != tc.body) {
+				if tc.wantAdmin == 1 && tc.wantJSON == "" && (got[0].event != eventAB || got[0].data != tc.body) {
 					t.Errorf("message %+v; want type %s, data %s", got[0], eventAB, tc.body)
+				}
+				if tc.wantAdmin == 1 && tc.wantJSON != "" && (!jsonEqual(got[0].data, tc.wantJSON) || got[0].other != 0) {
+					t.Errorf("message %+v; want data equal as JSON to %s and no line outside data:", got[0], tc.wantJSON)
 				}
 			}
 			if user := channels[tokencheck.RoleUser]; user != nil {
+				time.Sleep(quiet)
 				if got := messages(user.received()); len(got) != 0 {
 					t.Errorf("user got %v; want no message", got)
 				}
 			}
 		})
 	}
+}
+
+// jsonEqual tells whether both texts are JSON with the same value.
+func jsonEqual(a, b string) bool {
+	var va, vb any
+	if json.Unmarshal([]byte(a), &va) != nil || json.Unmarshal([]byte(b), &vb) != nil {
+		return false
+	}
+	return reflect.DeepEqual(va, vb)
 }
 
 // 019 TC-004 — a keep-alive comes right after opening and at the latest every 25 s without a message; keep-alives are
@@ -137,30 +158,46 @@ func TestTC019_004_KeepAlive(t *testing.T) {
 	}
 }
 
-// 019 TC-005 — a live channel ends when the token it was opened with expires (S-009).
+// 019 TC-005 — a live channel ends when the token it was opened with expires, also while its writer hangs on a
+// connection that takes nothing more (S-009).
 func TestTC019_005_EndsWhenTheTokenExpires(t *testing.T) {
-	// given: the clock of the hub; a live channel opened with a valid token that expires in 60 s
-	clock := newClock(noon)
-	v := verifier(t, clock)
-	hub := newHub(t, clock, live.Events{eventAB: {tokencheck.RoleAdmin}})
-	c := open(t, hub, v, tokenOf(clock, tokencheck.RoleAdmin, 60*time.Second))
-	c.waitFrames(1, wait)
-
-	// when: the clock runs to 59 s, then to 60 s
-	clock.Advance(59 * time.Second)
-	endedAt59 := c.ended(quiet)
-	clock.Advance(time.Second)
-	endedAt60 := c.ended(wait)
-
-	// then
-	if endedAt59 {
-		t.Fatal("the channel ended at 59 s; want it open")
+	cases := []struct {
+		name    string
+		blocked bool
+	}{
+		{"writer takes", false},
+		{"writer blocked (takes nothing more)", true},
 	}
-	if !endedAt60 {
-		t.Fatal("the channel is still open at 60 s; want it ended")
-	}
-	if status := c.answer(); status != 200 {
-		t.Fatalf("answer %d; want 200 (completed without an error status)", status)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// given: the clock of the hub; a live channel opened with a valid token that expires in 60 s; its writer
+			// as in the case
+			clock := newClock(noon)
+			v := verifier(t, clock)
+			hub := newHub(t, clock, live.Events{eventAB: {tokencheck.RoleAdmin}})
+			c := open(t, hub, v, tokenOf(clock, tokencheck.RoleAdmin, 60*time.Second))
+			c.waitFrames(1, wait)
+			if tc.blocked {
+				c.block()
+			}
+
+			// when: the clock runs to 59 s, then to 60 s
+			clock.Advance(59 * time.Second)
+			endedAt59 := c.ended(quiet)
+			clock.Advance(time.Second)
+			endedAt60 := c.ended(wait)
+
+			// then
+			if endedAt59 {
+				t.Fatal("the channel ended at 59 s; want it open")
+			}
+			if !endedAt60 {
+				t.Fatal("the channel is still open at 60 s; want it ended")
+			}
+			if status := c.answer(); status != 200 {
+				t.Fatalf("answer %d; want 200 (completed without an error status)", status)
+			}
+		})
 	}
 }
 
