@@ -10,7 +10,7 @@ ROOT=$(pwd)
 COVER="$ROOT/.cover"
 
 # Pakete, deren Tests Datenbank bzw. Broker brauchen (test-integration, test-contract); alle anderen sind Unit-Tests.
-INTEGRATION="./auth/tests/integration/... ./messaging/integration/..."
+INTEGRATION="./auth/tests/integration/... ./messaging/integration/... ./live/integration/..."
 CONTRACT="./auth/tests/contract/..."
 
 # test_run <lauf> <go-test-argumente…> — ein Testlauf mit Abdeckung nach .cover/<lauf>/; ein roter hinterlässt
@@ -73,7 +73,7 @@ case $step in
         exit 1 ;;
     test-unit)
         # shellcheck disable=SC2046  # Paketliste
-        test_run unit $(go list ./... | grep -v -e /auth/tests/integration -e /auth/tests/contract -e /messaging/integration) ;;
+        test_run unit $(go list ./... | grep -v -e /auth/tests/integration -e /auth/tests/contract -e /messaging/integration -e /live/integration) ;;
     test-integration)
         # shellcheck disable=SC2086  # Paketliste
         test_run integration -p 1 -tags integration $INTEGRATION ;;

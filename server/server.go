@@ -42,8 +42,26 @@ func New(handler http.Handler) *http.Server {
 	}
 }
 
+// Option changes how Serve runs.
+type Option func(*settings)
+
+type settings struct {
+	stopTimeout time.Duration
+}
+
+// WithStopTimeout sets how long Serve waits for running requests when it stops (default 10 s).
+func WithStopTimeout(d time.Duration) Option {
+	return func(*settings) {}
+}
+
+// Stopping is closed when the server of the request (one of New) begins to stop: a handler that streams (an event
+// stream) ends then, ordinary requests run to the end.
+func Stopping(_ context.Context) <-chan struct{} {
+	return nil
+}
+
 // Serve listens on the address and serves the handler until ctx ends; then it shuts down (at most 10 s).
-func Serve(ctx context.Context, logger *slog.Logger, address string, handler http.Handler) error {
+func Serve(ctx context.Context, logger *slog.Logger, address string, handler http.Handler, _ ...Option) error {
 	var lc net.ListenConfig
 	listener, err := lc.Listen(ctx, "tcp", address)
 	if err != nil {

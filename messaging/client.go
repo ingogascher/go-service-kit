@@ -263,6 +263,12 @@ func (c *Client) resetPublisher() {
 	c.pub = nil
 }
 
+// CheckQueue waits for the connection and checks that the service's own queue for the event (<user>.<event>)
+// exists; it fails naming the queue if the registry does not name the service as consumer of the event.
+func (c *Client) CheckQueue(_ context.Context, _ string) error {
+	return errors.New("messaging: CheckQueue not implemented")
+}
+
 // Subscribe receives the event from the service's own queue (<user>.<event>) with the handler, from now on and after
 // every reconnect.
 func (c *Client) Subscribe(event string, h Handler) {
