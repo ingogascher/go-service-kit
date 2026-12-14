@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"mime"
 	"sort"
-	"strconv"
 	"strings"
 	"testing"
 )
@@ -16,20 +15,8 @@ import (
 func (a *API) CheckEventStream(t testing.TB, route string, status int, contentType string) {
 	t.Helper()
 	what := fmt.Sprintf("response %d of %s", status, route)
-	method, path, op, ok := a.operation(route)
+	response, _, ok := a.contractResponse(t, route, status, what)
 	if !ok {
-		t.Errorf("%s: route has no contract", what)
-		return
-	}
-	responses, _ := op["responses"].(map[string]any)
-	response, ok := responses[strconv.Itoa(status)].(map[string]any)
-	if !ok {
-		t.Errorf("%s: status not in the contract", what)
-		return
-	}
-	response, _, ok = a.resolveResponse(response, []string{"paths", path, method, "responses", strconv.Itoa(status)})
-	if !ok {
-		t.Errorf("%s: unresolvable $ref %v", what, response["$ref"])
 		return
 	}
 	content, _ := response["content"].(map[string]any)

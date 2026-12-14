@@ -155,21 +155,8 @@ func (a *API) validate(t testing.TB, ptr string, body []byte, what string) {
 func (a *API) CheckResponse(t testing.TB, route string, status int, body []byte) {
 	t.Helper()
 	what := fmt.Sprintf("response %d of %s", status, route)
-	method, path, op, ok := a.operation(route)
+	response, at, ok := a.contractResponse(t, route, status, what)
 	if !ok {
-		t.Errorf("%s: route has no contract", what)
-		return
-	}
-	responses, _ := op["responses"].(map[string]any)
-	response, ok := responses[strconv.Itoa(status)].(map[string]any)
-	if !ok {
-		t.Errorf("%s: status not in the contract", what)
-		return
-	}
-	at := []string{"paths", path, method, "responses", strconv.Itoa(status)}
-	response, at, ok = a.resolveResponse(response, at)
-	if !ok {
-		t.Errorf("%s: unresolvable $ref %v", what, response["$ref"])
 		return
 	}
 	content, _ := response["content"].(map[string]any)
@@ -180,6 +167,30 @@ func (a *API) CheckResponse(t testing.TB, route string, status int, body []byte)
 		return
 	}
 	a.validate(t, pointer(append(at, "content", "application/json", "schema")...), body, what)
+}
+
+// contractResponse looks up the response of the route ("METHOD /path/{param}") for the status in the contract and
+// resolves a $ref; it reports a missing route, an unlisted status or an unresolvable $ref and then returns false.
+func (a *API) contractResponse(t testing.TB, route string, status int, what string) (map[string]any, []string, bool) {
+	t.Helper()
+	method, path, op, ok := a.operation(route)
+	if !ok {
+		t.Errorf("%s: route has no contract", what)
+		return nil, nil, false
+	}
+	responses, _ := op["responses"].(map[string]any)
+	response, ok := responses[strconv.Itoa(status)].(map[string]any)
+	if !ok {
+		t.Errorf("%s: status not in the contract", what)
+		return nil, nil, false
+	}
+	at := []string{"paths", path, method, "responses", strconv.Itoa(status)}
+	response, at, ok = a.resolveResponse(response, at)
+	if !ok {
+		t.Errorf("%s: unresolvable $ref %v", what, response["$ref"])
+		return nil, nil, false
+	}
+	return response, at, true
 }
 
 // resolveResponse follows a $ref of a response to components/responses; it returns the response and the path of
