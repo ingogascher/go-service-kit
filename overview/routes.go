@@ -1,12 +1,16 @@
 package overview
 
 import (
+	"fmt"
 	"go/ast"
 	"go/token"
+	"go/types"
 	"io/fs"
 	"maps"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/ingogascher/go-service-kit/gateway"
 	"github.com/ingogascher/go-service-kit/tokencheck"
@@ -258,15 +262,19 @@ func splitPattern(pattern string) (string, string) {
 	return method, strings.TrimSpace(p)
 }
 
-// rolesOf evaluates the Roles of an entry: a tokencheck role list, a literal of roles or a variable (local or of the
-// package) holding one; nil is a route without sign-in. A call RoleSet() in the auth service of the module is the role
-// set of its project (projectRoleSet). Anything else — another call, an unknown identifier — is not read (false), so
-// the overview never calls such a route public.
+// rolesOf evaluates the Roles of an entry: a tokencheck role list, a literal of roles or a variable or constant (local
+// or of the package) holding one or a role name; nil is a route without sign-in. A call RoleSet() in the auth service of
+// the module is the role set of its project (projectRoleSet). Anything else — another call, an unknown identifier — is
+// not read (false), so the overview never calls such a route public.
 func rolesOf(e ast.Expr, locals map[string]ast.Expr, project *projectRoles, depth int) ([]tokencheck.Role, bool) {
 	if depth > 3 {
 		return nil, false
 	}
 	switch v := e.(type) {
+	case *ast.BasicLit:
+		if s := stringValue(v); s != "" {
+			return []tokencheck.Role{tokencheck.Role(s)}, true
+		}
 	case *ast.SelectorExpr:
 		roles, ok := roleSets[v.Sel.Name]
 		return roles, ok
@@ -282,17 +290,22 @@ func rolesOf(e ast.Expr, locals map[string]ast.Expr, project *projectRoles, dept
 			return rolesOf(value, locals, project, depth+1)
 		}
 	case *ast.CompositeLit:
-		roles := []tokencheck.Role{}
-		for _, elt := range v.Elts {
-			r, ok := rolesOf(elt, locals, project, depth+1)
-			if !ok {
-				return nil, false
-			}
-			roles = append(roles, r...)
-		}
-		return roles, true
+		return rolesOfList(v, locals, project, depth)
 	}
 	return nil, false
+}
+
+// rolesOfList evaluates a literal of roles: every element must be readable.
+func rolesOfList(lit *ast.CompositeLit, locals map[string]ast.Expr, project *projectRoles, depth int) ([]tokencheck.Role, bool) {
+	roles := []tokencheck.Role{}
+	for _, elt := range lit.Elts {
+		r, ok := rolesOf(elt, locals, project, depth+1)
+		if !ok {
+			return nil, false
+		}
+		roles = append(roles, r...)
+	}
+	return roles, true
 }
 
 // sliceOf is the slice whose package the handler expression uses first, following local variables.
@@ -318,6 +331,9 @@ func sliceOf(e ast.Expr, imports map[string]string, locals map[string]ast.Expr, 
 type gatewayRoute struct {
 	method, path, upstream string
 	public                 bool
+	roles                  []tokencheck.Role // nil: every role of the role set
+	rolesUnread            bool              // the roles are set, but the overview cannot read them
+	exceptions             []string          // own settings of the route: prefix, limit, read timeout, Authorization
 }
 
 // gatewayRoutes are the entries of the route list ([]Route{…} of a struct with Method, Path, Upstream, Public, or
@@ -330,19 +346,23 @@ func gatewayRoutes(fsys fs.FS) []gatewayRoute {
 	for _, dir := range sortedKeys(pkgs) {
 		consts := stringConstants(pkgs[dir])
 		fields := routeFields(pkgs[dir])
+		globals := packageDefinitions(pkgs[dir])
 		for _, f := range pkgs[dir].files {
-			ast.Inspect(f, func(n ast.Node) bool {
-				lit, ok := n.(*ast.CompositeLit)
-				if !ok || !isLocalRouteList(lit) {
-					return true
-				}
-				for _, elt := range lit.Elts {
-					if entry, ok := elt.(*ast.CompositeLit); ok {
-						out = append(out, gatewayRouteOf(entry, fields, consts))
+			for _, decl := range f.Decls {
+				roles := readable(declDefinitions(decl), globals)
+				ast.Inspect(decl, func(n ast.Node) bool {
+					lit, ok := n.(*ast.CompositeLit)
+					if !ok || !isLocalRouteList(lit) {
+						return true
 					}
-				}
-				return false
-			})
+					for _, elt := range lit.Elts {
+						if entry, ok := elt.(*ast.CompositeLit); ok {
+							out = append(out, gatewayRouteOf(entry, fields, consts, roles))
+						}
+					}
+					return false
+				})
+			}
 		}
 	}
 	return out
@@ -407,7 +427,8 @@ func stringConstants(pkg *goPackage) map[string]string {
 	return consts
 }
 
-func gatewayRouteOf(entry *ast.CompositeLit, fields []string, consts map[string]string) gatewayRoute {
+// gatewayRouteOf reads an entry of the route list; roles are the names whose value is certain (readable).
+func gatewayRouteOf(entry *ast.CompositeLit, fields []string, consts map[string]string, roles map[string]ast.Expr) gatewayRoute {
 	values := map[string]ast.Expr{}
 	for i, elt := range entry.Elts {
 		if kv, ok := elt.(*ast.KeyValueExpr); ok {
@@ -418,12 +439,141 @@ func gatewayRouteOf(entry *ast.CompositeLit, fields []string, consts map[string]
 			values[fields[i]] = elt
 		}
 	}
-	return gatewayRoute{
+	r := gatewayRoute{
 		method:   methodOf(values["Method"]),
 		path:     resolveString(values["Path"], consts),
 		upstream: resolveString(values["Upstream"], consts),
 		public:   isTrue(values["Public"]),
 	}
+	if e, ok := values["Roles"]; ok {
+		var read bool
+		r.roles, read = rolesOf(e, roles, nil, 0)
+		r.rolesUnread = !read
+	}
+	if isTrue(values["StripPrefix"]) {
+		r.exceptions = append(r.exceptions, "Präfix abgeschnitten (X-Forwarded-Prefix)")
+	}
+	if e, ok := values["MaxBodyBytes"]; ok && !isNil(e) {
+		r.exceptions = append(r.exceptions, "Grenze "+bytesText(pointee(e)))
+	}
+	if e, ok := values["ReadTimeout"]; ok && !isNil(e) {
+		r.exceptions = append(r.exceptions, "Lesezeit "+durationText(pointee(e)))
+	}
+	if isTrue(values["PassAuthorization"]) {
+		r.exceptions = append(r.exceptions, "Authorization durchgereicht")
+	}
+	return r
+}
+
+// accessText is how the overview names the access of a gateway route: public, any valid token, its roles or a gap.
+func (r gatewayRoute) accessText() string {
+	switch {
+	case r.public:
+		return accessPublic
+	case r.rolesUnread:
+		return "Lücke: Rollen nicht lesbar"
+	case len(r.roles) == 0:
+		return accessToken
+	}
+	names := make([]string, len(r.roles))
+	for i, role := range r.roles {
+		names[i] = string(role)
+	}
+	return strings.Join(names, ", ")
+}
+
+func isNil(e ast.Expr) bool {
+	id, ok := e.(*ast.Ident)
+	return ok && id.Name == "nil"
+}
+
+// pointee is x of new(x); any other expression stays.
+func pointee(e ast.Expr) ast.Expr {
+	if call, ok := e.(*ast.CallExpr); ok && len(call.Args) == 1 {
+		if fn, ok := call.Fun.(*ast.Ident); ok && fn.Name == "new" {
+			return call.Args[0]
+		}
+	}
+	return e
+}
+
+// bytesText is a constant number of bytes in MiB or KiB where it divides evenly; otherwise the expression as written.
+func bytesText(e ast.Expr) string {
+	n, ok := constantInt(e)
+	switch {
+	case !ok:
+		return types.ExprString(e)
+	case n > 0 && n%(1<<20) == 0:
+		return fmt.Sprintf("%d MiB", n>>20)
+	case n > 0 && n%(1<<10) == 0:
+		return fmt.Sprintf("%d KiB", n>>10)
+	}
+	return fmt.Sprintf("%d Bytes", n)
+}
+
+// durationText is a constant duration as Go writes it (5m0s); otherwise the expression as written.
+func durationText(e ast.Expr) string {
+	if n, ok := constantInt(e); ok {
+		return time.Duration(n).String()
+	}
+	return types.ExprString(e)
+}
+
+// durationUnits are the units of the package time a constant duration names.
+var durationUnits = map[string]int64{
+	"Nanosecond": int64(time.Nanosecond), "Microsecond": int64(time.Microsecond), "Millisecond": int64(time.Millisecond),
+	"Second": int64(time.Second), "Minute": int64(time.Minute), "Hour": int64(time.Hour),
+}
+
+// constantInt evaluates a constant integer expression of literals, the units of time, conversions (int64(x),
+// time.Duration(x)) and the operators + - * / << >>.
+func constantInt(e ast.Expr) (int64, bool) {
+	switch v := e.(type) {
+	case *ast.BasicLit:
+		n, err := strconv.ParseInt(strings.ReplaceAll(v.Value, "_", ""), 0, 64)
+		return n, v.Kind == token.INT && err == nil
+	case *ast.ParenExpr:
+		return constantInt(v.X)
+	case *ast.SelectorExpr:
+		if pkg, ok := v.X.(*ast.Ident); ok && pkg.Name == "time" {
+			n, ok := durationUnits[v.Sel.Name]
+			return n, ok
+		}
+	case *ast.CallExpr:
+		if len(v.Args) == 1 {
+			return constantInt(v.Args[0])
+		}
+	case *ast.UnaryExpr:
+		if n, ok := constantInt(v.X); ok && v.Op == token.SUB {
+			return -n, true
+		}
+	case *ast.BinaryExpr:
+		return binaryInt(v)
+	}
+	return 0, false
+}
+
+func binaryInt(v *ast.BinaryExpr) (int64, bool) {
+	x, okX := constantInt(v.X)
+	y, okY := constantInt(v.Y)
+	if !okX || !okY {
+		return 0, false
+	}
+	switch v.Op {
+	case token.ADD:
+		return x + y, true
+	case token.SUB:
+		return x - y, true
+	case token.MUL:
+		return x * y, true
+	case token.QUO:
+		return x / max(y, 1), y != 0
+	case token.SHL:
+		return x << y, y >= 0 && y < 63
+	case token.SHR:
+		return x >> y, y >= 0 && y < 63
+	}
+	return 0, false
 }
 
 // methodOf is the method of http.MethodPost or "POST".
