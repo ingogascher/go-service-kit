@@ -7,8 +7,10 @@
 package live
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -20,7 +22,6 @@ import (
 
 	"github.com/ingogascher/go-service-kit/jsonhttp"
 	"github.com/ingogascher/go-service-kit/messaging"
-	"github.com/ingogascher/go-service-kit/server"
 	"github.com/ingogascher/go-service-kit/tokencheck"
 )
 
@@ -157,31 +158,42 @@ func (h *Hub) Start(ctx context.Context, r Receiver) error {
 		}
 	}
 	for _, name := range names {
-		r.Subscribe(name, h.Deliver)
+		r.Subscribe(name, h.deliverer(name))
 	}
 	return nil
 }
 
-// Deliver hands a delivery of a live event to the open channels of its roles (a messaging.Handler). A body that is no
-// JSON is unreadable (messaging.ErrUnreadable); an event from before the start of the hub reaches no channel.
-func (h *Hub) Deliver(_ context.Context, d messaging.Delivery) error {
-	if !json.Valid(d.Body) {
-		return fmt.Errorf("%w: content of %s is no JSON", messaging.ErrUnreadable, d.Name)
-	}
-	if d.OccurredAt.Before(h.startedAt) {
+// deliverer hands the deliveries of the subscribed live event to the open channels of its roles. Event and roles are
+// the subscribed ones: the type a sender gave its delivery decides neither. A body that is no JSON is unreadable
+// (messaging.ErrUnreadable); an event from before the start of the hub reaches no channel.
+func (h *Hub) deliverer(event string) messaging.Handler {
+	roles := h.events[event]
+	return func(ctx context.Context, d messaging.Delivery) error {
+		var data bytes.Buffer
+		if json.Compact(&data, d.Body) != nil {
+			return fmt.Errorf("%w: content of %s is no JSON", messaging.ErrUnreadable, event)
+		}
+		if d.Name != event {
+			h.logger.WarnContext(ctx, "live event arrived with another type; sent as the subscribed one",
+				"event.name", "live.type_mismatch", "subscribed", event)
+		}
+		if d.OccurredAt.Before(h.startedAt) {
+			return nil
+		}
+		m := message{event: event, data: data.Bytes()}
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		for c := range h.channels {
+			if slices.Contains(roles, c.role) {
+				c.offer(m)
+			}
+		}
 		return nil
 	}
-	roles := h.events[d.Name]
-	m := message{event: d.Name, data: d.Body}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	for c := range h.channels {
-		if slices.Contains(roles, c.role) {
-			c.offer(m)
-		}
-	}
-	return nil
 }
+
+// errEnded is the error of a write after the end of its channel.
+var errEnded = errors.New("live: channel ended")
 
 // ServeHTTP opens a live channel for the identity of the request (tokencheck.RequireRoles or tokencheck.Register in
 // front of it; without one: 401) and sends its messages until it ends.
@@ -195,7 +207,8 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	expired := h.clock.After(id.ExpiresAt.Sub(h.clock.Now()))
 	keepAlive := h.clock.After(KeepAliveInterval)
 	h.add(c)
-	defer h.remove(c)
+	defer h.remove(r.Context(), c)
+	go c.guard(r.Context(), expired)
 	header := w.Header()
 	header.Set("Content-Type", "text/event-stream")
 	header.Set("Cache-Control", "no-cache")
@@ -214,15 +227,7 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case <-keepAlive:
 			keepAlive = h.clock.After(KeepAliveInterval)
 			err = c.send(": keep-alive\n\n")
-		case <-expired:
-			return
-		case <-c.ended:
-			h.logger.WarnContext(r.Context(), "live channel ended: its connection took no more messages",
-				"event.name", "live.channel_overflow", "max_pending", MaxPending)
-			return
-		case <-server.Stopping(r.Context()):
-			return
-		case <-r.Context().Done():
+		case <-c.stop:
 			return
 		}
 		if err != nil {
@@ -237,27 +242,24 @@ func (h *Hub) add(c *channel) {
 	h.channels[c] = struct{}{}
 }
 
-func (h *Hub) remove(c *channel) {
+func (h *Hub) remove(ctx context.Context, c *channel) {
 	h.mu.Lock()
 	delete(h.channels, c)
 	h.mu.Unlock()
 	c.finish()
+	if c.overflowed() {
+		h.logger.WarnContext(ctx, "live channel ended: its connection took no more messages",
+			"event.name", "live.channel_overflow", "max_pending", MaxPending)
+	}
 }
 
-// message is a live event as a message of a channel.
+// message is a live event as a message of a channel: its content compacted, so it holds no line break.
 type message struct {
 	event string
 	data  []byte
 }
 
-// frame is the message on the wire: the event as type, its content as data — one data line per line of the content, so
-// the browser gets it unchanged.
+// frame is the message on the wire: the event as type, its content as one data line.
 func (m message) frame() string {
-	var b strings.Builder
-	b.WriteString("event: " + m.event + "\n")
-	for _, line := range strings.Split(strings.ReplaceAll(string(m.data), "\r\n", "\n"), "\n") {
-		b.WriteString("data: " + line + "\n")
-	}
-	b.WriteString("\n")
-	return b.String()
+	return "event: " + m.event + "\ndata: " + string(m.data) + "\n\n"
 }
