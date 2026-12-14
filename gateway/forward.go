@@ -54,7 +54,7 @@ func (g *Gateway) routeHandler(route Route) http.Handler {
 		}
 		limitBody(w, r, limit)
 		prepareUpstream(r, route, token, g.clients.ClientAddress(r))
-		g.proxies[route.Upstream].ServeHTTP(w, r)
+		g.proxies[route.Upstream].ServeHTTP(w, withClientAnswer(r, w))
 	})
 }
 
