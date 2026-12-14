@@ -151,10 +151,16 @@ func prepareUpstream(r *http.Request, route Route, token, client string) {
 }
 
 // stripPrefix removes the path of the prefix route (without its trailing slash) from the path as sent — encoded parts
-// stay encoded — and names it in X-Forwarded-Prefix. The path is the prefix itself: "/".
+// stay encoded — and names it in X-Forwarded-Prefix. The path is the prefix itself: "/". It removes as many segments
+// as the prefix has, not its text: the router matched them decoded, so the client may have encoded them otherwise
+// (/admin/%64oku/a on /admin/doku/).
 func stripPrefix(r *http.Request, routePath string) {
 	prefix := strings.TrimSuffix(routePath, "/")
-	rest := strings.TrimPrefix(r.URL.EscapedPath(), (&url.URL{Path: prefix}).EscapedPath())
+	segments := strings.Count(prefix, "/")
+	rest := "/"
+	if parts := strings.SplitN(strings.TrimPrefix(r.URL.EscapedPath(), "/"), "/", segments+1); len(parts) > segments {
+		rest += parts[segments]
+	}
 	if path, err := url.PathUnescape(rest); err == nil {
 		r.URL.Path, r.URL.RawPath = path, rest
 	}
