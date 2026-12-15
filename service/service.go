@@ -43,8 +43,8 @@ type Setup struct {
 //   - the connection to RabbitMQ (RABBITMQ_URL, RABBITMQ_USER, RABBITMQ_PASSWORD, RABBITMQ_RETRY_INTERVAL), which
 //     comes in the background;
 //   - the token check with the keys of the auth service (AUTH_SERVICE_URL, default http://auth-service:8080) for
-//     tokens of the issuer AUTH_TOKEN_ISSUER (default auth-service). The keys are fetched now; without them the
-//     service starts anyway, logs service.keys_missing and answers a request with a token 503 until they come.
+//     tokens of the issuer AUTH_TOKEN_ISSUER (default auth-service). FromEnv does not fetch the keys: the service
+//     calls LoadKeys once nothing else can refuse its start.
 //
 // A role set with a name that is no role name or a role twice, and a missing or invalid setting, is an error naming
 // it: the service does not start. Close ends what FromEnv started.
@@ -68,24 +68,29 @@ func FromEnv(ctx context.Context, getenv func(string) string, out io.Writer, rol
 	return &Setup{
 		Logger:          logger,
 		Messaging:       messaging.Connect(ctx, mq),
-		Verifier:        verifier(ctx, getenv, logger, roles),
+		Verifier:        verifier(getenv, roles),
 		shutdownTracing: shutdownTracing,
 	}, nil
 }
 
-// verifier checks tokens with the public keys of the auth service; until they are loaded, requests with a token get
-// 503.
-func verifier(ctx context.Context, getenv func(string) string, logger *slog.Logger, roles []tokencheck.Role) *tokencheck.Verifier {
+// verifier checks tokens with the public keys of the auth service; until they are loaded (LoadKeys), requests with a
+// token get 503.
+func verifier(getenv func(string) string, roles []tokencheck.Role) *tokencheck.Verifier {
 	authURL := orDefault(getenv("AUTH_SERVICE_URL"), DefaultAuthServiceURL)
 	issuer := orDefault(getenv("AUTH_TOKEN_ISSUER"), DefaultTokenIssuer)
 	client := &http.Client{Transport: observability.Transport(nil), Timeout: keysTimeout}
-	v := tokencheck.NewVerifier(tokencheck.JWKSSource{URL: authURL + "/.well-known/jwks.json", Client: client},
+	return tokencheck.NewVerifier(tokencheck.JWKSSource{URL: authURL + "/.well-known/jwks.json", Client: client},
 		tokencheck.Config{Issuer: issuer, Roles: roles})
-	if err := v.LoadKeys(ctx); err != nil {
-		observability.Error(ctx, logger, "public keys not loaded yet; requests get 503 until they are", err,
+}
+
+// LoadKeys fetches the public keys of the auth service (one call, at most 10 s). Without them the service starts
+// anyway: it logs service.keys_missing and answers a request with a token 503 until the keys come. A service calls it
+// once nothing else can refuse its start, before it serves.
+func (s *Setup) LoadKeys(ctx context.Context) {
+	if err := s.Verifier.LoadKeys(ctx); err != nil {
+		observability.Error(ctx, s.Logger, "public keys not loaded yet; requests get 503 until they are", err,
 			"event.name", "service.keys_missing")
 	}
-	return v
 }
 
 func orDefault(value, fallback string) string {

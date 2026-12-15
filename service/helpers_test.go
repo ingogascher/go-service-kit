@@ -26,18 +26,21 @@ type outcome struct {
 	status int
 }
 
-// startAndAsk starts the service from the environment with the role set and, if it started, sends GET /healthz and
-// GET path with the token ("" none) to its handler. A started service is closed when the test ends.
+// startAndAsk starts the service from the environment with the role set (FromEnv, then LoadKeys) and, if it started,
+// sends GET /healthz and GET path with the token ("" none) to its handler. A started service is closed when the test
+// ends.
 func startAndAsk(t *testing.T, env servicetest.Env, roles []tokencheck.Role, path, token string) outcome {
 	t.Helper()
 	out := outcome{logs: &messagingtest.Logs{}}
 	begin := time.Now()
 	setup, err := service.FromEnv(t.Context(), env.Getenv, out.logs, roles)
-	out.took, out.err = time.Since(begin), err
 	if err != nil || setup == nil {
+		out.took, out.err = time.Since(begin), err
 		return out
 	}
 	t.Cleanup(setup.Close)
+	setup.LoadKeys(t.Context())
+	out.took = time.Since(begin)
 	srv := serve(t, setup, roles)
 	out.health = ask(t, srv, "/healthz", "")
 	out.status = ask(t, srv, path, token)

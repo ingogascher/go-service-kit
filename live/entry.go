@@ -2,6 +2,7 @@ package live
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -43,21 +44,25 @@ func Main(p Project) {
 	}
 }
 
-// Run starts the live service of the project from the environment (service.FromEnv): the live events with their
-// roles (LIVE_EVENTS), the route table behind the token check, the live events from RabbitMQ and the HTTP server on
-// LISTEN_ADDRESS (default :8080) until ctx ends. A live event without a role or with a role outside the role set, a
-// route table the module rejects, or a live event without a queue of this service (the registry does not name it as
-// consumer) stops the start; the error names the event or the route.
+// Run starts the live service of the project from the environment: the live events with their roles (LIVE_EVENTS),
+// the parts of the service (service.FromEnv), the route table behind the token check, the live events from RabbitMQ,
+// the public keys of the auth service (Setup.LoadKeys) and the HTTP server on LISTEN_ADDRESS (default :8080) until ctx
+// ends. A live event without a role or with a role outside the role set, a route table the module rejects or a
+// project without one, or a live event without a queue of this service (the registry does not name it as consumer)
+// stops the start before the keys are fetched; the error names the event or the route.
 func Run(ctx context.Context, getenv func(string) string, out io.Writer, p Project) error {
+	events, err := EventsFromEnv(getenv)
+	if err != nil {
+		return err
+	}
+	if err := CheckEvents(events, p.Roles); err != nil {
+		return err
+	}
 	setup, err := service.FromEnv(ctx, getenv, out, p.Roles)
 	if err != nil {
 		return err
 	}
 	defer setup.Close()
-	events, err := EventsFromEnv(getenv)
-	if err != nil {
-		return err
-	}
 	hub, err := New(Config{Events: events, Roles: p.Roles, Logger: setup.Logger})
 	if err != nil {
 		return err
@@ -69,13 +74,18 @@ func Run(ctx context.Context, getenv func(string) string, out io.Writer, p Proje
 	if err := hub.Start(ctx, setup.Messaging); err != nil {
 		return err
 	}
+	setup.LoadKeys(ctx)
 	return server.Serve(ctx, setup.Logger, server.ListenAddress(getenv), h)
 }
 
 // NewHandler is the HTTP handler of a live service of the project: health and its route table with the hub behind
-// the token check of v, a log line per request. A route table the module rejects (a route neither public nor with
-// roles, a role outside the role set, a route twice) is an error naming the route: the service does not start.
+// the token check of v, a log line per request. A project without a route table, or a route table the module rejects
+// (a route neither public nor with roles, a role outside the role set, a route twice), is an error naming it: the
+// service does not start.
 func NewHandler(p Project, v *tokencheck.Verifier, hub http.Handler, logger *slog.Logger) (http.Handler, error) {
+	if p.Routes == nil {
+		return nil, errors.New("live: the project names no route table (Project.Routes)")
+	}
 	mux := jsonhttp.NewServeMux()
 	if err := tokencheck.Register(mux, v, p.Routes(hub)); err != nil {
 		return nil, err

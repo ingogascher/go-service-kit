@@ -109,23 +109,32 @@ type Hub struct {
 	channels map[*channel]struct{}
 }
 
-// New builds the hub; its start is now. A live event without a role or with a role outside the role set is an error
-// naming the event or the role: the service does not start.
-func New(cfg Config) (*Hub, error) {
-	set := cfg.Roles
+// CheckEvents checks the roles of the live events against the role set (nil: admin, user, guest): a live event
+// without a role or with a role outside the role set is an error naming the event or the role.
+func CheckEvents(events Events, roles []tokencheck.Role) error {
+	set := roles
 	if len(set) == 0 {
 		set = tokencheck.AllRoles
 	}
-	for _, name := range eventNames(cfg.Events) {
-		roles := cfg.Events[name]
-		if len(roles) == 0 {
-			return nil, fmt.Errorf("live: live event %s names no role", name)
+	for _, name := range eventNames(events) {
+		named := events[name]
+		if len(named) == 0 {
+			return fmt.Errorf("live: live event %s names no role", name)
 		}
-		for _, role := range roles {
+		for _, role := range named {
 			if !tokencheck.InSet(role, set) {
-				return nil, fmt.Errorf("live: live event %s names role %q, which is not in the role set", name, role)
+				return fmt.Errorf("live: live event %s names role %q, which is not in the role set", name, role)
 			}
 		}
+	}
+	return nil
+}
+
+// New builds the hub; its start is now. A live event without a role or with a role outside the role set is an error
+// naming the event or the role: the service does not start.
+func New(cfg Config) (*Hub, error) {
+	if err := CheckEvents(cfg.Events, cfg.Roles); err != nil {
+		return nil, err
 	}
 	h := &Hub{events: cfg.Events, clock: cfg.Clock, logger: cfg.Logger, channels: map[*channel]struct{}{}}
 	if h.clock == nil {
