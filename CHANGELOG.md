@@ -2,6 +2,28 @@
 
 Je Version: geänderte Migrationen, Wege und Events — oder dass sich nichts davon ändert.
 
+## v0.6.0
+
+Start eines Go-Service aus der Umgebung als Baustein, Einstieg des live-service, Übersicht liest die Routentabelle im
+Einstieg (Vorhaben 023). Die Bausteine aus `v0.5.0` bleiben unverändert: ein Service mit eigenem Start baut und läuft
+mit `v0.6.0` wie bisher.
+
+- **Migrationen:** keine.
+- **Wege:**
+  - Neues Paket `service`: `service.FromEnv(ctx, getenv, out, roles)` baut aus der Umgebung Logger (Logvertrag),
+    Traces, Token-Prüfer (Schlüssel von `AUTH_SERVICE_URL`, Vorgabe `http://auth-service:8080`; Aussteller
+    `AUTH_TOKEN_ISSUER`, Vorgabe `auth-service`; höchstens 10 s je Abruf) und die Verbindung zu RabbitMQ (`RABBITMQ_*`);
+    `Setup.Close` beendet sie. Ohne Schlüssel startet der Service, schreibt `service.keys_missing` und antwortet mit
+    Token 503, bis sie da sind. Ein ungültiges Rollen-Set oder eine fehlende bzw. ungültige Angabe hält den Start an;
+    die Meldung nennt Rolle bzw. Angabe. `service/servicetest`: Standard-Umgebung, Ersatz-Auth-Service, Tokens.
+  - Einstieg des live-service im Paket `live`: `live.Main(live.Project{Roles, Routes})` mit den Befehlen `serve`
+    (Vorgabe, auch für jeden anderen Befehl) und `healthcheck`; `live.Run(ctx, getenv, out, p)` startet wie der
+    live-service der Vorlage bisher (Live-Events aus `LIVE_EVENTS`, Routentabelle hinter der Token-Prüfung,
+    Live-Events aus RabbitMQ, HTTP-Server); `live.NewHandler(p, verifier, hub, logger)` baut den Handler ohne Broker.
+- **Events:** keine Änderung.
+- **Übersicht:** die Wege eines Go-Service kommen auch aus einer Routentabelle in seinem Einstieg (`cmd/<service>/`),
+  nicht nur unter `internal/app`, auch aus einer Funktion mit Parameter (`routes(hub http.Handler)`).
+
 ## v0.5.0
 
 Live-Kanal als Baustein, Stoppen mit offenen Event-Streams, Vertragstest für Event-Streams (Vorhaben 019).
