@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ingogascher/go-service-kit/messaging/messagingtest"
 	"github.com/ingogascher/go-service-kit/tokencheck"
 	"github.com/ingogascher/go-service-kit/tokencheck/tokentest"
 )
@@ -38,7 +39,7 @@ func Standard(authURL string) Env {
 		"OTEL_TRACES_EXPORTER":     "none",
 		"RABBITMQ_URL":             NoBroker,
 		"RABBITMQ_USER":            ServiceName,
-		"RABBITMQ_PASSWORD":        ServiceName + "-geheim-2026",
+		"RABBITMQ_PASSWORD":        messagingtest.Password(ServiceName),
 		"RABBITMQ_RETRY_INTERVAL":  "200ms",
 	}
 	if authURL != "" {
@@ -135,16 +136,19 @@ func FreeAddress(t testing.TB) string {
 // Healthy polls GET /healthz at the address until it answers 200 or the timeout passes; it tells whether it did.
 func Healthy(address string, timeout time.Duration) bool {
 	client := &http.Client{Timeout: 500 * time.Millisecond}
-	for deadline := time.Now().Add(timeout); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
-		req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://"+address+"/healthz", nil)
-		resp, err := client.Do(req)
-		if err != nil {
-			continue
-		}
-		_ = resp.Body.Close()
-		if resp.StatusCode == http.StatusOK {
-			return true
-		}
+	return messagingtest.Eventually(timeout, func() bool { return healthz(client, address) == http.StatusOK })
+}
+
+// healthz asks GET /healthz at the address once; 0 if no answer came.
+func healthz(client *http.Client, address string) int {
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://"+address+"/healthz", nil)
+	if err != nil {
+		return 0
 	}
-	return false
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0
+	}
+	_ = resp.Body.Close()
+	return resp.StatusCode
 }

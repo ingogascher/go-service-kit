@@ -6,7 +6,6 @@ import (
 	"context"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"os"
 	"sync"
@@ -16,24 +15,12 @@ import (
 
 	"github.com/ingogascher/go-service-kit/live"
 	"github.com/ingogascher/go-service-kit/server"
+	"github.com/ingogascher/go-service-kit/service/servicetest"
 	"github.com/ingogascher/go-service-kit/tokencheck"
 )
 
 // stopTimeout is the stop timeout of the server of the module.
 const stopTimeout = 10 * time.Second
-
-// freeAddress is a local address no one listens on.
-func freeAddress(t *testing.T) string {
-	t.Helper()
-	var lc net.ListenConfig
-	l, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	address := l.Addr().String()
-	_ = l.Close()
-	return address
-}
 
 // streamOver opens a live channel over HTTP with the token and waits for its first keep-alive; it tells whether one
 // came (the channel is open) and returns a channel that is closed when the stream ends.
@@ -127,7 +114,7 @@ func TestTC019_007_StoppingTheLiveService(t *testing.T) {
 		}
 		handler.ServeHTTP(w, r)
 	}))
-	address := freeAddress(t)
+	address := servicetest.FreeAddress(t)
 	ctx, stop := context.WithCancel(t.Context())
 	defer stop()
 	served := make(chan error, 1)
