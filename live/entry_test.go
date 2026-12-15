@@ -39,32 +39,41 @@ func TestMain(m *testing.M) {
 // startWait bounds a start of the live service in the tests.
 const startWait = 15 * time.Second
 
-// 023 TC-006 (rows 2, 3) — the entry of the live service does not start with a live event without a role or with a
-// route table the module rejects; the error names the event or the route and its role (S-006, S-014).
+// 023 TC-006 (rows 2–4) — the entry of the live service does not start with a live event without a role or with a
+// route table the module rejects; the error names the event or the route and its role. A refused start does not ask
+// the auth service for its keys: no log line service.keys_missing (S-006, S-014).
 func TestTC023_006_EntryRefusesTheStart(t *testing.T) {
 	cases := []struct {
-		name   string
-		events string
-		routes func(hub http.Handler) []tokencheck.Route
-		named  []string
+		name         string
+		events       string
+		routes       func(hub http.Handler) []tokencheck.Route
+		refusingAuth bool // AUTH_SERVICE_URL refuses the connection; else the stand-in auth service
+		named        []string
 	}{
-		{"live event without a role", "a.b.v1=", channelRoutes, []string{"a.b.v1"}},
+		{"live event without a role", "a.b.v1=", channelRoutes, false, []string{"a.b.v1"}},
 		{"route for the role editor", "a.b.v1=admin", func(hub http.Handler) []tokencheck.Route {
 			return []tokencheck.Route{{Pattern: "GET /live/editor", Roles: []tokencheck.Role{"editor"}, Handler: hub}}
-		}, []string{"GET /live/editor", "editor"}},
+		}, false, []string{"GET /live/editor", "editor"}},
+		{"live event without a role, auth service refuses", "a.b.v1=", channelRoutes, true, []string{"a.b.v1"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			// given: a project service with the role set admin, user, guest and the route table of the case; a valid
-			// environment with the stand-in auth service, the live events of the case, a broker address nobody listens on
+			// environment with the auth service of the case, the live events of the case, a broker address nobody
+			// listens on
 			p := live.Project{Roles: tokencheck.AllRoles, Routes: tc.routes}
-			env := servicetest.Standard(servicetest.AuthService(t).URL).
+			authURL := servicetest.Refusing
+			if !tc.refusingAuth {
+				authURL = servicetest.AuthService(t).URL
+			}
+			env := servicetest.Standard(authURL).
 				With(live.EventsVariable, tc.events).With("LISTEN_ADDRESS", servicetest.FreeAddress(t))
+			logs := &messagingtest.Logs{}
 			ctx, cancel := context.WithTimeout(t.Context(), startWait)
 			defer cancel()
 
 			// when
-			err := live.Run(ctx, env.Getenv, &messagingtest.Logs{}, p)
+			err := live.Run(ctx, env.Getenv, logs, p)
 
 			// then
 			if err == nil {
@@ -73,6 +82,11 @@ func TestTC023_006_EntryRefusesTheStart(t *testing.T) {
 			for _, word := range tc.named {
 				if !strings.Contains(err.Error(), word) {
 					t.Errorf("error %q does not name %s", err, word)
+				}
+			}
+			if tc.refusingAuth {
+				if n := logs.Count(messagingtest.Event("service.keys_missing")); n != 0 {
+					t.Errorf("%d log lines service.keys_missing, want none:\n%s", n, logs.String())
 				}
 			}
 		})
