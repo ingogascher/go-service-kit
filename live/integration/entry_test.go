@@ -26,8 +26,11 @@ func channelRoutes(hub http.Handler) []tokencheck.Route {
 	return []tokencheck.Route{{Pattern: "GET /live/events", Roles: tokencheck.AllRoles, Handler: hub}}
 }
 
+// channelResponse is the answer of the live channel; its body is closed when the test ends.
+type channelResponse struct{ *http.Response }
+
 // openChannel opens the live channel at the address with the token; the response ends with the test.
-func openChannel(t *testing.T, address, token string) *http.Response {
+func openChannel(t *testing.T, address, token string) channelResponse {
 	t.Helper()
 	r, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+address+"/live/events", nil)
 	if err != nil {
@@ -39,11 +42,11 @@ func openChannel(t *testing.T, address, token string) *http.Response {
 		t.Fatalf("open the live channel: %v", err)
 	}
 	t.Cleanup(func() { _ = resp.Body.Close() })
-	return resp
+	return channelResponse{resp}
 }
 
 // messageArrives reads the channel until a message of the event comes (true) or the wait passes (false).
-func messageArrives(resp *http.Response, event string) bool {
+func messageArrives(resp channelResponse, event string) bool {
 	found := make(chan bool, 1)
 	go func() {
 		lines := bufio.NewScanner(resp.Body)
@@ -85,7 +88,12 @@ func TestTC023_006_EntryStartsTheLiveService(t *testing.T) {
 	logs := &messagingtest.Logs{}
 	ctx, cancel := context.WithCancel(t.Context())
 	ended := make(chan error, 1)
-	t.Cleanup(func() { cancel(); <-ended })
+	t.Cleanup(func() {
+		cancel()
+		if err := <-ended; err != nil {
+			t.Logf("live service ended with: %v", err)
+		}
+	})
 
 	// when
 	go func() { ended <- live.Run(ctx, env.Getenv, logs, project) }()

@@ -31,6 +31,7 @@ func channelRoutes(hub http.Handler) []tokencheck.Route {
 func TestMain(m *testing.M) {
 	if os.Getenv(entryVariable) == "1" {
 		live.Main(live.Project{Routes: channelRoutes})
+		os.Exit(0) // a clean stop returns from Main; the program must not run the tests
 	}
 	os.Exit(m.Run())
 }
