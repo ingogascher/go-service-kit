@@ -122,7 +122,8 @@ func Token(role tokencheck.Role, issuer string) string {
 // FreeAddress is an address on 127.0.0.1 with a port nobody listens on right now (LISTEN_ADDRESS of a service).
 func FreeAddress(t testing.TB) string {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
+	var lc net.ListenConfig
+	l, err := lc.Listen(context.Background(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("given: no free port: %v", err)
 	}
