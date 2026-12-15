@@ -49,10 +49,13 @@ func rolesText(r route) string {
 	return strings.Join(names, ", ")
 }
 
-// serviceRoutes are the entries of the route tables ([]tokencheck.Route) in internal/app, in their order. project is the
-// role set an auth service of the module gets from its project (RoleSet() in the table); nil for any other service.
+// serviceRoutes are the entries of the route tables ([]tokencheck.Route) in internal/app and in the commands (cmd/),
+// in their order. project is the role set an auth service of the module gets from its project (RoleSet() in the table);
+// nil for any other service.
 func serviceRoutes(fsys fs.FS, module string, project *projectRoles) []route {
 	pkgs, _ := readPackages(fsys, "internal/app")
+	cmds, _ := readPackages(fsys, "cmd")
+	maps.Copy(pkgs, cmds)
 	var out []route
 	for _, dir := range sortedKeys(pkgs) {
 		globals := packageDefinitions(pkgs[dir])
