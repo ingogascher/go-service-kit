@@ -15,7 +15,7 @@ verdrahtet nur noch: Konfiguration, Routentabelle, Rollen-Set und seine Erweiter
 | `tokencheck` | Token-Prüfung, Routentabelle der Services (`Register`), Rollen-Set; `tokencheck/tokentest` für Tests |
 | `messaging`, `rabbitmqsetup`, `cmd/rabbitmq-setup` | Events über RabbitMQ: Outbox, Empfang, Aufbau aus der Registry |
 | `live` | Live-Kanal: Meldungen an angemeldete Browser als Server-Sent Events, Live-Events mit Rollen aus `LIVE_EVENTS`; Einstieg des live-service `live.Main(live.Project{…})` |
-| `service` | Start eines Go-Service aus der Umgebung: Logs, Traces, Token-Prüfung mit den Schlüsseln des Auth-Service, Verbindung zu RabbitMQ; `service.FromEnv(…)`; `service/servicetest` für Tests |
+| `service` | Start eines Go-Service aus der Umgebung: Logs, Traces, Token-Prüfung mit den Schlüsseln des Auth-Service, Verbindung zu RabbitMQ; `service.FromEnv(…)`, dann `Setup.LoadKeys(ctx)`; `service/servicetest` für Tests |
 | `overview`, `cmd/overview` | Generator der Übersicht unter `docs/overview/` und des Abdeckungsberichts; liest die Routentabelle eines Service unter `internal/app` und in seinem Einstieg (`cmd/<service>/`) |
 | `server`, `jsonhttp`, `observability`, `clientaddr`, `contracttest` | HTTP-Server, JSON-Antworten, Logs und Traces, Client-Adresse, Vertragstests |
 
@@ -109,7 +109,7 @@ Meldung nennt den Weg und die Einstellung.
   mit Ablauf der Frist abgebrochen und das Gateway endet mit Fehler. Der Ziel-Service beendet seine Streams
   beim eigenen Stopp über `server.Stopping(ctx)` (Live-Kanal: von selbst).
 
-### Start aus der Umgebung (`service.FromEnv`)
+### Start aus der Umgebung (`service.FromEnv`, `Setup.LoadKeys`)
 Ein eigener Go-Service eines Projekts baut seinen Start nicht selbst: er gibt nur sein Rollen-Set an, seine Wege,
 Empfänger und Befehle bleiben seine eigenen.
 
@@ -119,6 +119,7 @@ if err != nil {
 	return err
 }
 defer setup.Close()                                          // Verbindung zu RabbitMQ, Traces
+setup.LoadKeys(ctx)                                          // Schlüssel des Auth-Service (service.keys_missing)
 setup.Messaging.Subscribe(event, handler)                    // eigene Empfänger
 h, err := app.NewHandler(setup.Verifier, setup.Logger)       // eigene Routentabelle hinter tokencheck.Register
 return server.Serve(ctx, setup.Logger, server.ListenAddress(os.Getenv), h)
@@ -130,9 +131,10 @@ return server.Serve(ctx, setup.Logger, server.ListenAddress(os.Getenv), h)
   die Verbindung entsteht im Hintergrund, der Start wartet nicht auf sie.
 - **Token-Prüfung:** Schlüssel von `AUTH_SERVICE_URL` (Vorgabe `http://auth-service:8080`, Weg
   `/.well-known/jwks.json`, höchstens 10 s), nur Tokens des Ausstellers `AUTH_TOKEN_ISSUER` (Vorgabe `auth-service`)
-  mit einer Rolle des Rollen-Sets. Lassen sich die Schlüssel beim Start nicht holen, startet der Service trotzdem,
-  schreibt die Logzeile `service.keys_missing` und beantwortet eine Anfrage mit Token an einen angemeldeten Weg mit
-  503, bis sie geholt sind (ohne Token 401).
+  mit einer Rolle des Rollen-Sets. `FromEnv` holt die Schlüssel nicht; das tut `setup.LoadKeys(ctx)`, sobald nichts
+  anderes den Start mehr ablehnen kann (meist direkt nach `FromEnv`). Lassen sich die Schlüssel nicht holen, startet
+  der Service trotzdem, schreibt die Logzeile `service.keys_missing` und beantwortet eine Anfrage mit Token an einen
+  angemeldeten Weg mit 503, bis sie geholt sind (ohne Token 401).
 - **Kein Start:** ein Rollen-Set mit einem Namen, der kein Rollenname ist, oder einer Rolle doppelt; eine fehlende
   oder ungültige Angabe oben. Die Meldung nennt Rolle bzw. Angabe.
 - **Tests:** `service/servicetest` bringt die Standard-Umgebung (`Standard`), einen Ersatz-Auth-Service mit dem
@@ -154,11 +156,12 @@ func routes(hub http.Handler) []tokencheck.Route {
 
 - **Befehle:** `healthcheck` fragt `GET /healthz` unter `LISTEN_ADDRESS` (Exit-Code 0 bei 200, sonst 1); ohne Befehl
   und mit jedem anderen startet der Service (`serve`).
-- **Start:** `live.Run(ctx, getenv, out, p)` — der Start aus der Umgebung (oben), die Live-Events aus `LIVE_EVENTS`
-  (*Live-Kanal*), die Routentabelle hinter der Token-Prüfung, die Live-Events aus RabbitMQ und der HTTP-Server unter
-  `LISTEN_ADDRESS` (Vorgabe `:8080`). Ein Live-Event ohne Rolle oder mit einer Rolle außerhalb des Rollen-Sets, eine
-  abgelehnte Routentabelle (*Routentabelle*) oder ein Live-Event ohne Queue des Service hält den Start an; die Meldung
-  nennt Event bzw. Weg.
+- **Start:** `live.Run(ctx, getenv, out, p)` — die Live-Events aus `LIVE_EVENTS` (*Live-Kanal*, Rollen geprüft mit
+  `live.CheckEvents`), der Start aus der Umgebung (oben), die Routentabelle hinter der Token-Prüfung, die Live-Events
+  aus RabbitMQ, dann die Schlüssel des Auth-Service (`Setup.LoadKeys`) und der HTTP-Server unter `LISTEN_ADDRESS`
+  (Vorgabe `:8080`). Ein Live-Event ohne Rolle oder mit einer Rolle außerhalb des Rollen-Sets, ein Projekt ohne
+  Routentabelle, eine abgelehnte Routentabelle (*Routentabelle*) oder ein Live-Event ohne Queue des Service hält den
+  Start an, bevor Schlüssel geholt werden (keine Logzeile `service.keys_missing`); die Meldung nennt Event bzw. Weg.
 - **Tests ohne Broker:** `live.NewHandler(p, verifier, hub, logger)` baut den Handler des Service aus Projekt,
   Token-Prüfer, Hub und Logger.
 - **Übersicht:** die Routentabelle steht im Einstieg (`cmd/<service>/`) als Funktion, die ein `[]tokencheck.Route`-Literal

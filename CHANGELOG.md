@@ -13,13 +13,16 @@ mit `v0.6.0` wie bisher.
   - Neues Paket `service`: `service.FromEnv(ctx, getenv, out, roles)` baut aus der Umgebung Logger (Logvertrag),
     Traces, Token-Prüfer (Schlüssel von `AUTH_SERVICE_URL`, Vorgabe `http://auth-service:8080`; Aussteller
     `AUTH_TOKEN_ISSUER`, Vorgabe `auth-service`; höchstens 10 s je Abruf) und die Verbindung zu RabbitMQ (`RABBITMQ_*`);
-    `Setup.Close` beendet sie. Ohne Schlüssel startet der Service, schreibt `service.keys_missing` und antwortet mit
+    `Setup.Close` beendet sie. Die Schlüssel holt `Setup.LoadKeys(ctx)` (nicht `FromEnv`), sobald nichts anderes den
+    Start mehr ablehnt. Ohne Schlüssel startet der Service, schreibt `service.keys_missing` und antwortet mit
     Token 503, bis sie da sind. Ein ungültiges Rollen-Set oder eine fehlende bzw. ungültige Angabe hält den Start an;
     die Meldung nennt Rolle bzw. Angabe. `service/servicetest`: Standard-Umgebung, Ersatz-Auth-Service, Tokens.
   - Einstieg des live-service im Paket `live`: `live.Main(live.Project{Roles, Routes})` mit den Befehlen `serve`
     (Vorgabe, auch für jeden anderen Befehl) und `healthcheck`; `live.Run(ctx, getenv, out, p)` startet wie der
     live-service der Vorlage bisher (Live-Events aus `LIVE_EVENTS`, Routentabelle hinter der Token-Prüfung,
-    Live-Events aus RabbitMQ, HTTP-Server); `live.NewHandler(p, verifier, hub, logger)` baut den Handler ohne Broker.
+    Live-Events aus RabbitMQ, HTTP-Server); ein abgelehnter Start (Live-Event mit fremder Rolle oder ohne Queue,
+    abgelehnte oder fehlende Routentabelle) endet, bevor Schlüssel geholt werden. `live.NewHandler(p, verifier, hub,
+    logger)` baut den Handler ohne Broker; `live.CheckEvents(events, roles)` prüft die Rollen der Live-Events.
 - **Events:** keine Änderung.
 - **Übersicht:** die Wege eines Go-Service kommen auch aus einer Routentabelle in seinem Einstieg (`cmd/<service>/`),
   nicht nur unter `internal/app`, auch aus einer Funktion mit Parameter (`routes(hub http.Handler)`).
