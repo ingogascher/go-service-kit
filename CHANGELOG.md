@@ -6,6 +6,7 @@ Je Version: geänderte Migrationen, Wege und Events — oder dass sich nichts da
 
 Jedes gepushte Tag bekommt ein GitHub-Release (Vorhaben 027): `.github/workflows/release.yml`, Kopie aus dem Template.
 Die Bausteine bleiben unverändert.
+Abhängigkeit: golang.org/x/crypto 0.62.0.
 
 - **Migrationen:** keine.
 - **Wege:** keine.
