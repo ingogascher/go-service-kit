@@ -94,7 +94,10 @@ jobs:
             argumente+=(--generate-notes --notes-start-tag "$vorher")
           else
             # GitHub lässt den Anfang der erzeugten Liste nicht vorgeben: die Commits seit Beginn aus Git
-            git log --format='- %s (%h)' "$GITHUB_SHA" > "$notizen"
+            # höchstens 500 Commits: GitHub nimmt einen Text bis 125 000 Zeichen
+            git log -n 500 --format='- %s (%h)' "$GITHUB_SHA" > "$notizen"
+            alle=$(git rev-list --count "$GITHUB_SHA")
+            [ "$alle" -le 500 ] || echo "- … und $((alle - 500)) ältere Commits" >> "$notizen"
             argumente+=(--notes-file "$notizen")
           fi
           if ! gh release create "$tag" "${argumente[@]}"; then
