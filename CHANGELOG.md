@@ -2,6 +2,15 @@
 
 Je Version: geänderte Migrationen, Wege und Events — oder dass sich nichts davon ändert.
 
+## v0.6.1
+
+Jedes gepushte Tag bekommt ein GitHub-Release (Vorhaben 027): `.github/workflows/release.yml`, Kopie aus dem Template.
+Die Bausteine bleiben unverändert.
+
+- **Migrationen:** keine.
+- **Wege:** keine.
+- **Events:** keine.
+
 ## v0.6.0
 
 Start eines Go-Service aus der Umgebung als Baustein, Einstieg des live-service, Übersicht liest die Routentabelle im

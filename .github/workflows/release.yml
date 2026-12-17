@@ -1,0 +1,108 @@
+# Release je Tag: GitHub legt zu jedem gepushten Tag ein Release an — Titel = Tag, Text = der Abschnitt des CHANGELOG
+# zur Version des Tags („## X.Y.Z“ bzw. „## vX.Y.Z“ bei `vX.Y.Z`, „## <name> X.Y.Z“ bei `<name>-vX.Y.Z`), sonst die von
+# GitHub erzeugte Liste der Änderungen seit dem vorigen Tag derselben Reihe, ohne voriges Tag die Liste der Commits seit
+# Beginn der Historie. Ein vorhandenes Release bleibt unverändert. Wartet nicht auf die CI. Dieselbe Datei in jedem Repo
+# (Projekt, jede Service- und Vertrags-Vorlage); der Schritt liest nur Umgebungsvariablen (die Template-Prüfung führt
+# ihn ohne GitHub aus).
+name: Release
+
+on:
+  push:
+    tags: ['**']
+
+permissions:
+  contents: read   # nur lesen; Schreibrecht nur im Release-Job
+
+jobs:
+  release:
+    name: Release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # ein Release anlegen
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false   # kein Token des Laufs in .git/config für spätere Schritte
+          fetch-depth: 0               # alle Tags und die ganze Historie (voriges Tag, Liste seit Beginn)
+      - id: release
+        name: Release anlegen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$GITHUB_REF_NAME
+          export GH_REPO=$GITHUB_REPOSITORY
+          if gh release view "$tag" > /dev/null 2>&1; then
+            echo "Release $tag gibt es schon; es bleibt unverändert."
+            exit 0
+          fi
+
+          # Reihe („v“ bzw. „<name>-v“), Version X.Y.Z und die Überschriften des CHANGELOG zur Version
+          version=${tag##*v}
+          reihe=${tag%"$version"}
+          ueberschriften=""
+          if [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            case $reihe in
+              v) ueberschriften=$(printf '%s\nv%s' "$version" "$version") ;;
+              ?*-v) ueberschriften="${reihe%-v} $version" ;;
+              *) reihe="" ;;
+            esac
+          else
+            reihe=""
+          fi
+
+          # Abschnitt des CHANGELOG am getaggten Stand, ohne Überschrift und Leerzeilen am Rand
+          text=$(git show "$GITHUB_SHA:CHANGELOG.md" 2> /dev/null | awk -v namen="$ueberschriften" '
+            function passt(rest,    i, n, name, c) {
+              if (namen == "") return 0
+              n = split(namen, liste, "\n")
+              for (i = 1; i <= n; i++) {
+                name = liste[i]
+                if (substr(rest, 1, length(name)) != name) continue
+                c = substr(rest, length(name) + 1, 1)
+                if (c == "" || c !~ /[0-9A-Za-z.-]/) return 1
+              }
+              return 0
+            }
+            { sub(/\r$/, "") }
+            /^## / { if (drin) exit; drin = passt(substr($0, 4)); next }
+            drin { zeilen[++n] = $0 }
+            END {
+              a = 1; while (a <= n && zeilen[a] ~ /^[ \t]*$/) a++
+              while (n >= a && zeilen[n] ~ /^[ \t]*$/) n--
+              for (i = a; i <= n; i++) print zeilen[i]
+            }' || true)
+
+          # voriges Tag derselben Reihe: die höchste kleinere Version
+          vorher=""
+          if [ -n "$reihe" ]; then
+            vorher=$(git tag -l "$reihe*" | awk -v reihe="$reihe" -v version="$version" '
+              function zahl(v,    t) { split(v, t, "."); return (t[1] * 1000000 + t[2]) * 1000000 + t[3] }
+              index($0, reihe) == 1 {
+                v = substr($0, length(reihe) + 1)
+                if (v !~ /^[0-9]+\.[0-9]+\.[0-9]+$/ || zahl(v) >= zahl(version)) next
+                if (bester == "" || zahl(v) > zahl(bester)) bester = v
+              }
+              END { if (bester != "") print reihe bester }')
+          fi
+
+          notizen=$(mktemp)
+          argumente=(--title "$tag" --verify-tag)
+          if [ -n "$text" ]; then
+            printf '%s\n' "$text" > "$notizen"
+            argumente+=(--notes-file "$notizen")
+          elif [ -n "$vorher" ]; then
+            argumente+=(--generate-notes --notes-start-tag "$vorher")
+          else
+            # GitHub lässt den Anfang der erzeugten Liste nicht vorgeben: die Commits seit Beginn aus Git
+            git log --format='- %s (%h)' "$GITHUB_SHA" > "$notizen"
+            argumente+=(--notes-file "$notizen")
+          fi
+          if ! gh release create "$tag" "${argumente[@]}"; then
+            # entstand das Release inzwischen (ein anderer Lauf, Phase 6), bleibt es, wie es ist
+            if gh release view "$tag" > /dev/null 2>&1; then
+              echo "Release $tag entstand inzwischen; es bleibt unverändert."
+              exit 0
+            fi
+            echo "Release $tag nicht angelegt." >&2
+            exit 1
+          fi
