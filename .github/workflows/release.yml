@@ -1,4 +1,4 @@
-# Release je Tag: GitHub legt zu jedem gepushten Tag ein Release an — Titel = Tag, Text = der Abschnitt des CHANGELOG
+# Release zu einem Tag, nur von Hand (Ref = der Tag; Phase 6 legt das Release sonst selbst an) — Titel = Tag, Text = der Abschnitt des CHANGELOG
 # zur Version des Tags („## X.Y.Z“ bzw. „## vX.Y.Z“ bei `vX.Y.Z`, „## <name> X.Y.Z“ bei `<name>-vX.Y.Z`), sonst die von
 # GitHub erzeugte Liste der Änderungen seit dem vorigen Tag derselben Reihe, ohne voriges Tag die Liste der Commits seit
 # Beginn der Historie. Ein vorhandenes Release bleibt unverändert. Wartet nicht auf die CI. Dieselbe Datei in jedem Repo
@@ -7,8 +7,7 @@
 name: Release
 
 on:
-  push:
-    tags: ['**']
+  workflow_dispatch:   # nur von Hand, mit dem Tag als Ref; Phase 6 legt das Release sonst selbst an
 
 permissions:
   contents: read   # nur lesen; Schreibrecht nur im Release-Job
