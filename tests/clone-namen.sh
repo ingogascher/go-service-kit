@@ -86,7 +86,7 @@ erwartet=(
     "TEST_RABBITMQ_MANAGEMENT_URL: http://${namen_a[3]}:15672"
 )
 for z in "${erwartet[@]}"; do
-    grep -qxF -- "$z" <<<"$(sed 's/^ *//' <<<"$cfg")" || fail "compose config ohne Zeile '$z'"
+    grep -qxF -- "$z" <<<"$(awk '{ sub(/^ */, "") } 1' <<<"$cfg")" || fail "compose config ohne Zeile '$z'"
 done
 if grep -q "go-service-kit-dev\|go-service-kit-test\|go-service-kit-build" <<<"$cfg"; then
     fail "compose config nennt einen festen Namen"
