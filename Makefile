@@ -31,7 +31,7 @@ DEV_ENV := DEV_UID=$$(id -u) DEV_GID=$$(id -g) DEV_GIT_DIR=$$(git rev-parse --ab
 GATE := $(DEV_EXEC) env GATE_CI="$(GATE_CI)" COVERAGE_MIN=$(COVERAGE_MIN) scripts/gate.sh
 
 .PHONY: help quality quality-ci cs cs-fast audit tests lint format typecheck complexity dead-code duplication \
-	policy systempakete deps-audit secrets outdated test-unit test-integration test-contract coverage \
+	policy systempakete test-namen deps-audit secrets outdated test-unit test-integration test-contract coverage \
 	dev-ensure dev-up dev-down dev-shell
 
 help: ## Diese Hilfe
@@ -45,7 +45,7 @@ quality: cs audit tests ## Komplettes Gate — vor jedem Push und jedem Tag
 quality-ci: export GATE_CI := 1
 quality-ci: cs audit tests ## Dasselbe Gate, wie es die CI fährt (outdated nur Warnung)
 
-cs-fast: dev-ensure ## Ohne Kompilieren: Formatierung, eigene Regeln, Systempakete und Benutzer der Container
+cs-fast: dev-ensure test-namen ## Ohne Kompilieren: Formatierung, eigene Regeln, Systempakete, Benutzer der Container, Namen je Clone
 	@$(GATE) fmt-check
 	@$(GATE) policy
 	@$(GATE) systempakete
@@ -89,7 +89,10 @@ outdated: dev-ensure ## Direkte Abhängigkeiten hinter der neuesten Version (CI:
 
 # --- tests: offline und deterministisch; die Suite läuft je Gate einmal ---------------------------
 
-tests: test-unit test-integration test-contract coverage ## Alle Tests
+tests: test-namen test-unit test-integration test-contract coverage ## Alle Tests
+
+test-namen: ## Namen je Clone (tests/clone-namen.sh, auf dem Host, ohne Container)
+	@bash tests/clone-namen.sh
 
 test-unit: dev-ensure ## Ohne Datenbank und Broker
 	@$(GATE) test-unit

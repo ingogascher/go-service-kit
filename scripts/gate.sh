@@ -35,7 +35,7 @@ case $step in
         out=$(golangci-lint fmt --diff) || status=1
         [ -z "$out" ] || { echo "$out"; echo "nicht formatiert: make format" >&2; status=1; }
         golangci-lint run ./... || status=1
-        shellcheck scripts/*.sh || status=1
+        shellcheck scripts/*.sh tests/*.sh || status=1
         exit "$status" ;;
     format)
         golangci-lint fmt ;;
