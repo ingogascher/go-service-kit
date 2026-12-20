@@ -249,4 +249,5 @@ err = server.Serve(ctx, logger, server.ListenAddress(os.Getenv), observability.M
 ## Entwicklung
 
 `make dev-up` startet Dev-Container, Test-Datenbank und Test-Broker; `make cs-fast` ist die schnelle Prüfung,
-`make quality` das Gate (`cs` → `audit` → `tests`). Die CI läuft bei einem Versions-Tag und von Hand.
+`make quality` das Gate (`cs` → `audit` → `tests`). Alle Namen, die `make` anlegt, tragen die Kennung des Clones
+(`make test-namen`), zwei Clones auf einem Host stören sich nicht. Die CI läuft bei einem Versions-Tag und von Hand.

@@ -1,21 +1,21 @@
 # Dev-Umgebung des Modul-Repos (Makefile `dev-up`/`dev-down`): Dev-Container mit den Werkzeugen des Gates, daneben
 # Wegwerf-Datenbank und Wegwerf-Broker für die Integrationstests. Alles ohne Host-Port, Daten nur im tmpfs (kein
 # Volume, das nach `dev-down` liegen bliebe). Das Image des Dev-Containers baut das Makefile (ohne Build-Cache).
-name: go-service-kit-dev
+name: ${DEV_CONTAINER:?}   # vom Makefile exportiert (Kennung des Clones)
 
 services:
   dev:
-    image: go-service-kit-build
+    image: ${DEV_IMAGE:?}
     pull_policy: never   # gebaut vom Makefile
-    container_name: go-service-kit-dev
+    container_name: ${DEV_CONTAINER:?}   # vom Makefile exportiert (Kennung des Clones)
     command: ["sleep", "infinity"]
     user: "${DEV_UID:?}:${DEV_GID:?}"   # Benutzer des Hosts: Dateien im Mount gehören ihm
     working_dir: /app
     environment:
       HOME: /tmp
-      TEST_DATABASE_URL: postgresql://test:test@go-service-kit-test-db:5432/test
-      TEST_RABBITMQ_URL: amqp://go-service-kit-test-broker:5672/
-      TEST_RABBITMQ_MANAGEMENT_URL: http://go-service-kit-test-broker:15672
+      TEST_DATABASE_URL: postgresql://test:test@${TEST_DB:?}:5432/test
+      TEST_RABBITMQ_URL: amqp://${TEST_BROKER:?}:5672/
+      TEST_RABBITMQ_MANAGEMENT_URL: http://${TEST_BROKER:?}:15672
       TEST_RABBITMQ_ADMIN_USER: test
       TEST_RABBITMQ_ADMIN_PASSWORD: test
     volumes:
@@ -26,7 +26,7 @@ services:
 
   test-db:
     image: postgres:17.12
-    container_name: go-service-kit-test-db
+    container_name: ${TEST_DB:?}
     environment:
       POSTGRES_USER: test
       POSTGRES_PASSWORD: test
@@ -37,7 +37,7 @@ services:
 
   test-broker:
     image: rabbitmq:4.4.1-management
-    container_name: go-service-kit-test-broker
+    container_name: ${TEST_BROKER:?}
     user: "999:999"   # rabbitmq; ihm gehört sein tmpfs
     environment:
       RABBITMQ_DEFAULT_USER: test

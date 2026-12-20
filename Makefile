@@ -8,17 +8,23 @@
 # laufen gegen die Wegwerf-Datenbank und den Wegwerf-Broker daneben.
 
 COMPOSE       := docker compose -f docker-compose.dev.yml
-DEV_IMAGE     := go-service-kit-build
-DEV_CONTAINER := go-service-kit-dev
-TEST_DB       := go-service-kit-test-db
-TEST_BROKER   := go-service-kit-test-broker
+# Alle Namen tragen die Kennung dieses Clones (Pfad des Verzeichnisses): zwei Clones teilen keinen Container, kein
+# Image, kein Netz und keinen Builder. Werte von der Befehlszeile gehen vor.
+KENNUNG       := $(shell printf %s "$(CURDIR)" | sha256sum | cut -c1-8)
+PREFIX        := go-service-kit-$(KENNUNG)
+DEV_IMAGE     := $(PREFIX)-build
+DEV_CONTAINER := $(PREFIX)-dev
+TEST_DB       := $(PREFIX)-test-db
+TEST_BROKER   := $(PREFIX)-test-broker
+# docker-compose.dev.yml liest die Namen aus der Umgebung
+export DEV_IMAGE DEV_CONTAINER TEST_DB TEST_BROKER
 DEV_EXEC      := docker exec $(DEV_CONTAINER)
 COVERAGE_MIN  ?= 70
 
 # Image-Builds nutzen nie den Docker-Build-Cache: er wird vor dem Build geleert und danach wieder — auch wenn der
 # Build scheitert; es zählt dessen Exit-Code. Gebaut wird im eigenen Builder (Speicherlimit BUILDER_MEMORY), geleert
 # nur dieser — nie der Standard-Builder „default“ von Docker.
-BUILDER ?= bau-go-service-kit
+BUILDER ?= $(PREFIX)-bau
 BUILDER_MEMORY ?= 4g
 ENSURE_BUILDER := docker buildx inspect $(BUILDER) >/dev/null 2>&1 \
 	|| docker buildx create --name $(BUILDER) --driver docker-container --driver-opt memory=$(BUILDER_MEMORY) >/dev/null
