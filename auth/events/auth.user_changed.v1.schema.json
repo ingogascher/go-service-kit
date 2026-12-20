@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "events/auth.user_changed.v1.schema.json",
+  "$id": "auth.user_changed.v1.schema.json",
   "title": "auth.user_changed.v1",
   "description": "Ein Admin hat einen Benutzer angelegt, seine Rolle geändert, ihn deaktiviert oder reaktiviert (auch der erste Admin beim ersten Start). Ohne Namen und Passwort: wer den Namen braucht, fragt den Auth-Service. Absender: auth-service (event-registry.yaml).",
   "type": "object",

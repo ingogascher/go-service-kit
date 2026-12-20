@@ -2,6 +2,16 @@
 
 Je Version: geänderte Migrationen, Wege und Events — oder dass sich nichts davon ändert.
 
+## v0.6.3
+
+`$id` von `auth/events/auth.user_changed.v1.schema.json` ist der eigene Dateiname (`auth.user_changed.v1.schema.json`
+statt `events/…`): so löst ein Vertrags-Repo `$ref` relativ zur Schema-Datei auf (my-claude-template 043). Inhalt des
+Events unverändert. v0.6.2 änderte nur den Release-Lauf (von Hand).
+
+- **Migrationen:** keine.
+- **Wege:** keine.
+- **Events:** `auth.user_changed.v1` — nur `$id`, nicht Breaking.
+
 ## v0.6.1
 
 Jedes gepushte Tag bekommt ein GitHub-Release (Vorhaben 027): `.github/workflows/release.yml`, Kopie aus dem Template.
