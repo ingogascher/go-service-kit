@@ -51,7 +51,7 @@ for n in "${namen_a[@]}"; do
         *) fail "A: '$n' ohne Kennung $kennung_a" ;;
     esac
     case "$n" in
-        go-service-kit-* | bau-go-service-kit-*) ;;
+        go-service-kit-*) ;;
         *) fail "A: '$n' beginnt nicht mit dem Namen des Kits" ;;
     esac
 done
