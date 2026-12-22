@@ -2,6 +2,15 @@
 
 Je Version: geänderte Migrationen, Wege und Events — oder dass sich nichts davon ändert.
 
+## v0.7.1
+
+Der Schritt einer Anfrage im Trace heißt nach Methode und Weg (`GET /bestellungen/{id}` statt `GET`), ohne passenden Weg wie
+bisher nur nach der Methode. So lassen sich Endpunkte und Gesundheitsprüfungen unterscheiden (Vorhaben 047 der Workbench).
+
+- **Migrationen:** keine.
+- **Wege:** keine.
+- **Events:** keine.
+
 ## v0.7.0
 
 Dev-Container, Wegwerf-Datenbank, Wegwerf-Broker, Image, Compose-Projekt und Builder tragen die Kennung des Clones im

@@ -125,7 +125,11 @@ func Middleware(logger *slog.Logger, next http.Handler) http.Handler {
 		}
 		logger.InfoContext(r.Context(), "request", attrs...)
 	})
+	// otelhttp asks for the name twice: at the start and, once the ServeMux has matched a route, again.
 	return otelhttp.NewHandler(logged, "http.server", otelhttp.WithSpanNameFormatter(func(_ string, r *http.Request) string {
+		if route := Route(r); route != "" {
+			return r.Method + " " + route
+		}
 		return r.Method
 	}))
 }
