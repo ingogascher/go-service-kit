@@ -10,7 +10,9 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
@@ -20,6 +22,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	semconv "go.opentelemetry.io/otel/semconv/v1.37.0"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // Service is where a log line comes from (service.name, service.version, deployment.environment.name).
@@ -111,8 +114,38 @@ func (s *statusRecorder) Unwrap() http.ResponseWriter { return s.ResponseWriter 
 var methods = map[string]bool{"GET": true, "HEAD": true, "POST": true, "PUT": true, "PATCH": true, "DELETE": true,
 	"OPTIONS": true, "CONNECT": true, "TRACE": true}
 
-// abortedKey is the context key of the mark that a handler broke off its answer (http.ErrAbortHandler).
-type abortedKey struct{}
+// requestStateKey is the context key of the requestState.
+type requestStateKey struct{}
+
+// requestState is what the middleware learns about a request beyond its context.
+type requestState struct {
+	aborted bool         // the handler broke off its answer (http.ErrAbortHandler)
+	body    *trackedBody // nil: the request has none
+}
+
+// trackedBody notes that the client did not deliver the body in time (read timeout of the server). net/http cancels
+// the context of the request then, too, as if the client had left; it does so within Read, hence the lock.
+type trackedBody struct {
+	io.ReadCloser
+	mu      sync.Mutex
+	tooSlow bool
+}
+
+func (b *trackedBody) Read(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	n, err := b.ReadCloser.Read(p)
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		b.tooSlow = true
+	}
+	return n, err
+}
+
+func (b *trackedBody) timedOut() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.tooSlow
+}
 
 // Middleware starts a span per request (or continues the caller's trace) and writes one log line per request with
 // method, route, path, status and duration — never the query string. A request that is broken off gets both as well:
@@ -121,9 +154,9 @@ type abortedKey struct{}
 func Middleware(logger *slog.Logger, next http.Handler) http.Handler {
 	traced := otelhttp.NewHandler(logRequests(logger, next), "http.server", otelhttp.WithSpanNameFormatter(spanName))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		aborted := false
-		traced.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), abortedKey{}, &aborted)))
-		if aborted {
+		state := &requestState{}
+		traced.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), requestStateKey{}, state)))
+		if state.aborted {
 			panic(http.ErrAbortHandler) // the server closes the connection: the client sees an incomplete answer
 		}
 	})
@@ -143,17 +176,21 @@ func logRequests(logger *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		rec := &statusRecorder{ResponseWriter: w}
+		state, _ := r.Context().Value(requestStateKey{}).(*requestState) // set by Middleware
+		if r.Body != nil && r.Body != http.NoBody {
+			state.body = &trackedBody{ReadCloser: r.Body}
+			r.Body = state.body
+		}
 		defer func() {
-			failure := recover()
-			mark, _ := r.Context().Value(abortedKey{}).(*bool)
-			switch {
-			case failure == nil:
-			case failure == http.ErrAbortHandler && mark != nil: //nolint:errorlint // the panic value itself, as net/http compares it
-				*mark = true
-			default:
+			switch failure := recover(); failure {
+			case nil:
+			case http.ErrAbortHandler:
+				state.aborted = true
+			default: // the span records the panic itself, but gets its name only from a handler that returns
 				if rec.status == 0 {
 					rec.status = http.StatusInternalServerError
 				}
+				trace.SpanFromContext(r.Context()).SetName(spanName("", r))
 				defer panic(failure)
 			}
 			logRequest(logger, r, rec, time.Since(start))
@@ -182,9 +219,14 @@ func logRequest(logger *slog.Logger, r *http.Request, rec *statusRecorder, durat
 	logger.InfoContext(r.Context(), "request", attrs...)
 }
 
-// ClientLeft tells whether the client of a running request has closed its connection.
+// ClientLeft tells whether the client of a running request behind Middleware has closed its connection; one that only
+// delivers its body too slowly is still there.
 func ClientLeft(r *http.Request) bool {
-	return errors.Is(r.Context().Err(), context.Canceled)
+	if !errors.Is(r.Context().Err(), context.Canceled) {
+		return false
+	}
+	state, _ := r.Context().Value(requestStateKey{}).(*requestState)
+	return state == nil || state.body == nil || !state.body.timedOut()
 }
 
 // Route is the route pattern the ServeMux matched (without method), "" if none.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -74,6 +75,7 @@ func TestTC052_001_LogLineAndSpanOfEveryRequest(t *testing.T) {
 		{"live channel, client closes after a message", "/service-a/stream", true, "message", 200, true, 0, false},
 		{"client leaves before the answer", "/service-a/silent", true, "silence", 499, true, 0, false},
 		{"service unreachable, client waits", "/service-a/ordinary", false, "", 502, false, 1, true},
+		{"client delivers its body too slowly, but waits", "/service-a/slow-body", true, "", 400, false, 0, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -89,10 +91,12 @@ func TestTC052_001_LogLineAndSpanOfEveryRequest(t *testing.T) {
 			setup := support.NewGateway(t, support.WithConfig(func(c *gateway.Config) {
 				c.Upstreams[support.UpstreamService] = mustParse(t, service.URL)
 			}))
-			front := httptest.NewServer(setup.Handler)
+			front := httptest.NewUnstartedServer(setup.Handler)
+			front.Config.ReadTimeout = shortReadTimeout
+			front.Start()
 			ctx, leave := context.WithCancel(t.Context())
 			defer leave()
-			r, _ := http.NewRequestWithContext(ctx, http.MethodGet, front.URL+tc.path, nil)
+			r := requestTo(ctx, front.URL+tc.path)
 			tokencheck.AddCookie(r, tokenOf(tokencheck.RoleUser))
 
 			// when: a client sends the request of the case
@@ -112,11 +116,22 @@ func TestTC052_001_LogLineAndSpanOfEveryRequest(t *testing.T) {
 				t.Errorf("line %v, want INFO, route /service-a/, a duration, status %v, client.aborted %v", line, tc.status, tc.aborted)
 			}
 			server := serverSpans(spans)
-			if len(server) != 1 || server[0].Name() != "GET /service-a/" || (server[0].Status().Code == codes.Error) != tc.spanError {
-				t.Errorf("server spans %v, want one GET /service-a/, error %v", server, tc.spanError)
+			if len(server) != 1 || server[0].Name() != r.Method+" /service-a/" || (server[0].Status().Code == codes.Error) != tc.spanError {
+				t.Errorf("server spans %v, want one %s /service-a/, error %v", server, r.Method, tc.spanError)
 			}
 		})
 	}
+}
+
+// requestTo is a GET without a body; for a path that ends with /slow-body a POST whose body never comes to its end.
+func requestTo(ctx context.Context, address string) *http.Request {
+	r, _ := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+	if strings.HasSuffix(address, "/slow-body") {
+		body, _ := io.Pipe()
+		r, _ = http.NewRequestWithContext(ctx, http.MethodPost, address, body)
+		r.Header.Set("Origin", support.ProjectURL)
+	}
+	return r
 }
 
 // sendAndLeave sends the request; the client leaves after the first message ("message"), before the service answers
