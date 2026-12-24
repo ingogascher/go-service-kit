@@ -232,7 +232,7 @@ func Run(ctx context.Context, getenv func(string) string, out io.Writer, opts Op
 		return err
 	}
 	logger := observability.NewLogger(out, service)
-	shutdownTracing, err := observability.SetupTracing(ctx, service, getenv)
+	shutdownTracing, err := observability.SetupTracing(ctx, logger, service, getenv)
 	if err != nil {
 		return err
 	}

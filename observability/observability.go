@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"go.opentelemetry.io/otel"
@@ -63,12 +64,17 @@ func NewLogger(w io.Writer, s Service) *slog.Logger {
 }
 
 // SetupTracing installs the OTLP trace exporter and the W3C propagator; the returned function flushes and stops it.
+// What OpenTelemetry itself reports (a collector out of reach) goes to the logger as a warning.
 // OTEL_TRACES_EXPORTER=none (tests) installs only the propagator.
-func SetupTracing(ctx context.Context, s Service, getenv func(string) string) (func(context.Context) error, error) {
+func SetupTracing(ctx context.Context, logger *slog.Logger, s Service, getenv func(string) string) (func(context.Context) error, error) {
 	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(propagation.TraceContext{}, propagation.Baggage{}))
 	if getenv("OTEL_TRACES_EXPORTER") == "none" {
 		return func(context.Context) error { return nil }, nil
 	}
+	otel.SetErrorHandler(otel.ErrorHandlerFunc(func(err error) {
+		logger.Warn("telemetry failed", "event.name", "telemetry.failed", "exception.type", fmt.Sprintf("%T", err), //nolint:sloglint // no request
+			"exception.message", err.Error())
+	}))
 	exporter, err := otlptracehttp.New(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("tracing: %w", err)
@@ -105,33 +111,80 @@ func (s *statusRecorder) Unwrap() http.ResponseWriter { return s.ResponseWriter 
 var methods = map[string]bool{"GET": true, "HEAD": true, "POST": true, "PUT": true, "PATCH": true, "DELETE": true,
 	"OPTIONS": true, "CONNECT": true, "TRACE": true}
 
+// abortedKey is the context key of the mark that a handler broke off its answer (http.ErrAbortHandler).
+type abortedKey struct{}
+
 // Middleware starts a span per request (or continues the caller's trace) and writes one log line per request with
-// method, route, path and status — never the query string.
+// method, route, path, status and duration — never the query string. A request that is broken off gets both as well:
+// the panic of a handler that breaks off its answer (http.ErrAbortHandler, the reverse proxy does so when the client
+// leaves) passes the span only after it has its name and status.
 func Middleware(logger *slog.Logger, next http.Handler) http.Handler {
-	logged := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		rec := &statusRecorder{ResponseWriter: w}
-		next.ServeHTTP(rec, r)
-		if rec.status == 0 {
-			rec.status = http.StatusOK
+	traced := otelhttp.NewHandler(logRequests(logger, next), "http.server", otelhttp.WithSpanNameFormatter(spanName))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		aborted := false
+		traced.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), abortedKey{}, &aborted)))
+		if aborted {
+			panic(http.ErrAbortHandler) // the server closes the connection: the client sees an incomplete answer
 		}
-		method := r.Method
-		if !methods[method] {
-			method = "_OTHER"
-		}
-		attrs := []any{slog.String("http.request.method", method), slog.String("url.path", r.URL.Path),
-			slog.Int("http.response.status_code", rec.status)}
-		if route := Route(r); route != "" {
-			attrs = append(attrs, slog.String("http.route", route))
-		}
-		logger.InfoContext(r.Context(), "request", attrs...)
 	})
-	// otelhttp asks for the name twice: at the start and, once the ServeMux has matched a route, again.
-	return otelhttp.NewHandler(logged, "http.server", otelhttp.WithSpanNameFormatter(func(_ string, r *http.Request) string {
-		if route := Route(r); route != "" {
-			return r.Method + " " + route
-		}
-		return r.Method
-	}))
+}
+
+// spanName is method and matched route. otelhttp asks for it twice: at the start and, once the ServeMux has matched a
+// route, again.
+func spanName(_ string, r *http.Request) string {
+	if route := Route(r); route != "" {
+		return r.Method + " " + route
+	}
+	return r.Method
+}
+
+// logRequests writes the log line of each request once it ends, whatever ends it.
+func logRequests(logger *slog.Logger, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		rec := &statusRecorder{ResponseWriter: w}
+		defer func() {
+			failure := recover()
+			mark, _ := r.Context().Value(abortedKey{}).(*bool)
+			switch {
+			case failure == nil:
+			case failure == http.ErrAbortHandler && mark != nil: //nolint:errorlint // the panic value itself, as net/http compares it
+				*mark = true
+			default:
+				if rec.status == 0 {
+					rec.status = http.StatusInternalServerError
+				}
+				defer panic(failure)
+			}
+			logRequest(logger, r, rec, time.Since(start))
+		}()
+		next.ServeHTTP(rec, r)
+	})
+}
+
+// logRequest writes the log line of an ended request; client.aborted marks one its client left.
+func logRequest(logger *slog.Logger, r *http.Request, rec *statusRecorder, duration time.Duration) {
+	if rec.status == 0 {
+		rec.status = http.StatusOK
+	}
+	method := r.Method
+	if !methods[method] {
+		method = "_OTHER"
+	}
+	attrs := []any{slog.String("http.request.method", method), slog.String("url.path", r.URL.Path),
+		slog.Int("http.response.status_code", rec.status), slog.Float64("http.server.request.duration", duration.Seconds())}
+	if route := Route(r); route != "" {
+		attrs = append(attrs, slog.String("http.route", route))
+	}
+	if ClientLeft(r) {
+		attrs = append(attrs, slog.Bool("client.aborted", true))
+	}
+	logger.InfoContext(r.Context(), "request", attrs...)
+}
+
+// ClientLeft tells whether the client of a running request has closed its connection.
+func ClientLeft(r *http.Request) bool {
+	return errors.Is(r.Context().Err(), context.Canceled)
 }
 
 // Route is the route pattern the ServeMux matched (without method), "" if none.

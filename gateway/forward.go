@@ -15,6 +15,9 @@ import (
 	"github.com/ingogascher/go-service-kit/tokencheck"
 )
 
+// statusClientClosedRequest is the status of a request whose client left before the answer (as nginx names it).
+const statusClientClosedRequest = 499
+
 // stateChanging are the methods that need the project's origin.
 var stateChanging = map[string]bool{http.MethodPost: true, http.MethodPut: true, http.MethodPatch: true, http.MethodDelete: true}
 
@@ -195,17 +198,22 @@ func (g *Gateway) reverseProxy(target *url.URL) *httputil.ReverseProxy {
 }
 
 // upstreamFailed answers a forward that ended without an answer of the service: 413 if the body went over the limit of
-// its route, 400 if the client did not deliver it (broken off, too slow), else 502.
+// its route, 400 if the client did not deliver it (too slow, broken), else 502. A client that has left gets none: the
+// status 499 stands only in the log line and the span.
 func (g *Gateway) upstreamFailed(w http.ResponseWriter, r *http.Request, err error) {
 	if body, ok := r.Body.(*requestBody); ok {
 		switch {
 		case body.tooLarge.Load():
 			jsonhttp.Error(w, http.StatusRequestEntityTooLarge, "body_too_large")
 			return
-		case body.unreadable.Load():
+		case body.unreadable.Load() && !observability.ClientLeft(r):
 			jsonhttp.Error(w, http.StatusBadRequest, "body_unreadable")
 			return
 		}
+	}
+	if observability.ClientLeft(r) {
+		w.WriteHeader(statusClientClosedRequest)
+		return
 	}
 	observability.Error(r.Context(), g.logger, "upstream unreachable", err, "event.name", "gateway.upstream_failed")
 	jsonhttp.Error(w, http.StatusBadGateway, "upstream_unavailable")

@@ -2,6 +2,28 @@
 
 Je Version: geänderte Migrationen, Wege und Events — oder dass sich nichts davon ändert.
 
+## v0.8.0
+
+Abgebrochene Anfragen, Meldungen von OpenTelemetry, Erneuern und Zeitpunkt im Event (Vorhaben 052 der Workbench).
+
+- Jede Anfrage hat genau eine Logzeile mit ihrer Dauer (`attributes."http.server.request.duration"`, Sekunden) und einen
+  Span mit dem Namen ihres Wegs, auch wenn der Client sie abbricht; bisher fehlte beides bei jeder Verbindung des Live-Kanals
+  durch das Gateway. Eine abgebrochene Anfrage trägt `client.aborted`.
+- Bricht der Client ab, bevor der Service antwortet, steht am Gateway Status 499 in Logzeile und Span, keine Fehlerzeile und
+  kein 502 mehr.
+- Meldungen von OpenTelemetry selbst (Collector nicht erreichbar) folgen dem Log-Vertrag: `telemetry.failed`, Stufe WARN.
+- `observability.SetupTracing` nimmt dafür den Logger als zweites Argument; wer `service.FromEnv`, `gateway.Main` oder den
+  Auth-Service nutzt, ändert nichts.
+
+- **Migrationen:** keine.
+- **Wege:** `POST /auth/refresh` löscht das Cookie, wenn es mit 401 ablehnt.
+- **Events:** `auth.user_changed.v1` trägt zusätzlich `occurred_at` (gleich `changed_at`), im Schema optional.
+
+### Umstieg
+Ein Empfänger, der gegen das bisherige Schema prüft (`additionalProperties: false`), lehnt das neue Feld ab: erst das Schema im
+Vertrags-Repo und in den Empfängern übernehmen (`go run ./cmd/contracts sync` im Vertrags-Repo), dann den Auth-Service
+ausrollen.
+
 ## v0.7.1
 
 Der Schritt einer Anfrage im Trace heißt nach Methode und Weg (`GET /bestellungen/{id}` statt `GET`), ohne passenden Weg wie

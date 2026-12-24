@@ -96,19 +96,7 @@ func TestTC052_001_LogLineAndSpanOfEveryRequest(t *testing.T) {
 			tokencheck.AddCookie(r, tokenOf(tokencheck.RoleUser))
 
 			// when: a client sends the request of the case
-			if tc.breakOff == "silence" {
-				go func() { <-reached; leave() }()
-			}
-			resp, err := front.Client().Do(r)
-			if err == nil {
-				if tc.breakOff == "message" {
-					_, _ = resp.Body.Read(make([]byte, 16))
-					leave()
-				}
-				_ = resp.Body.Close()
-			} else if !errors.Is(err, context.Canceled) {
-				t.Fatalf("GET %s: %v", tc.path, err)
-			}
+			sendAndLeave(t, front.Client(), r, tc.breakOff, reached, leave)
 
 			// then: one log line of the request with route and duration, one server span named after the route
 			front.Close() // waits for the end of the request
@@ -129,6 +117,27 @@ func TestTC052_001_LogLineAndSpanOfEveryRequest(t *testing.T) {
 			}
 		})
 	}
+}
+
+// sendAndLeave sends the request; the client leaves after the first message ("message"), before the service answers
+// ("silence") or reads the answer to its end ("").
+func sendAndLeave(t *testing.T, client *http.Client, r *http.Request, breakOff string, reached <-chan struct{}, leave func()) {
+	t.Helper()
+	if breakOff == "silence" {
+		go func() { <-reached; leave() }()
+	}
+	resp, err := client.Do(r)
+	if errors.Is(err, context.Canceled) {
+		return
+	}
+	if err != nil {
+		t.Fatalf("GET %s: %v", r.URL.Path, err)
+	}
+	if breakOff == "message" {
+		_, _ = resp.Body.Read(make([]byte, 16))
+		leave()
+	}
+	_ = resp.Body.Close()
 }
 
 func serverSpans(spans *tracetest.SpanRecorder) []sdktrace.ReadOnlySpan {

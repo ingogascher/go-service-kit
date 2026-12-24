@@ -31,7 +31,7 @@ func Run(ctx context.Context, getenv func(string) string, out io.Writer, p Proje
 		observability.Error(ctx, logger, "configuration invalid", err)
 		return err
 	}
-	shutdownTracing, err := observability.SetupTracing(ctx, service, getenv)
+	shutdownTracing, err := observability.SetupTracing(ctx, logger, service, getenv)
 	if err != nil {
 		return err
 	}

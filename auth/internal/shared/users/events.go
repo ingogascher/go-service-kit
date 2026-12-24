@@ -21,6 +21,8 @@ type changed struct {
 	Role      tokencheck.Role `json:"role"`
 	Status    string          `json:"status"`
 	ChangedAt time.Time       `json:"changed_at"`
+	// OccurredAt is the same moment under the name every event uses.
+	OccurredAt time.Time `json:"occurred_at"`
 }
 
 // Outbox stores an event in the transaction of a change and sends it after the commit (messaging.Outbox).
@@ -41,7 +43,8 @@ func (s *Store) recordChange(ctx context.Context, tx pgx.Tx, u User, kind string
 			return fmt.Errorf("%w: %w", ErrHook, err)
 		}
 	}
-	e, err := messaging.NewEvent(ctx, ChangedEvent, changed{UserID: u.ID, Role: u.Role, Status: status, ChangedAt: time.Now().UTC()})
+	now := time.Now().UTC()
+	e, err := messaging.NewEvent(ctx, ChangedEvent, changed{UserID: u.ID, Role: u.Role, Status: status, ChangedAt: now, OccurredAt: now})
 	if err != nil {
 		return err
 	}

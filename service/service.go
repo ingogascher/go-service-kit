@@ -61,7 +61,7 @@ func FromEnv(ctx context.Context, getenv func(string) string, out io.Writer, rol
 	if err != nil {
 		return nil, err
 	}
-	shutdownTracing, err := observability.SetupTracing(ctx, info, getenv)
+	shutdownTracing, err := observability.SetupTracing(ctx, logger, info, getenv)
 	if err != nil {
 		return nil, err
 	}
