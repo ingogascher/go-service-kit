@@ -192,6 +192,34 @@ func TestTC008_024_UserEventsFollowTheSchema(t *testing.T) {
 	}
 }
 
+// 052 TC-004 — the event also carries occurred_at, the same moment as changed_at (S-007).
+func TestTC052_004_UserEventCarriesOccurredAt(t *testing.T) {
+	// given: the auth service with a signed-in admin; the broker is away, so the event stays stored
+	schema := contracttest.LoadEventFS(t, events.Files, userChanged)
+	v := givenUserEventVariant(t, false, carlaName, func(_ *testing.T, a *support.App) (string, string) {
+		support.OpenSession(t, a.Pool, tokentest.Admin.ID, tokentest.AdminSession, time.Now().Add(-time.Hour))
+		return support.Token(tokentest.Admin, tokentest.AdminSession, 0), ""
+	})
+
+	// when: the admin creates a user
+	a, before, _ := v.run(func(a *support.App, token, _ string) int {
+		return a.Do(http.MethodPost, "/auth/users", map[string]string{"name": carlaName, "role": "user", "password": carlaSecret}, token, "").Code
+	})
+
+	// then
+	stored := eventsAfter(t, a, before)
+	if len(stored) != 1 {
+		t.Fatalf("%d events, want one", len(stored))
+	}
+	var body map[string]any
+	if err := json.Unmarshal([]byte(stored[0].body), &body); err != nil {
+		t.Fatal(err)
+	}
+	if err := schema.Valid([]byte(stored[0].body)); err != nil || body["occurred_at"] == nil || body["occurred_at"] != body["changed_at"] {
+		t.Errorf("event %s (%v), want a valid one with occurred_at equal to changed_at", stored[0].body, err)
+	}
+}
+
 // userEventVariant is the given of a TC-024 variant: the started service with its token and carla, or, on the first
 // start, the options to start it with.
 type userEventVariant struct {

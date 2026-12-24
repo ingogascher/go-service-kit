@@ -1,0 +1,142 @@
+package gateway_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/codes"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace"
+
+	"github.com/ingogascher/go-service-kit/tokencheck"
+
+	"github.com/ingogascher/go-service-kit/gateway"
+	"github.com/ingogascher/go-service-kit/gateway/internal/support"
+)
+
+// abortedService is the service of 052 TC-001 behind the gateway: /ordinary answers, /stream sends one message of an
+// event stream and stays open, /silent never answers. reached gets a value per request.
+func abortedService(t *testing.T) (*httptest.Server, <-chan struct{}) {
+	t.Helper()
+	reached := make(chan struct{}, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reached <- struct{}{}
+		switch r.URL.Path {
+		case "/service-a/stream":
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = w.Write([]byte("data: 1\n\n"))
+			_ = http.NewResponseController(w).Flush()
+			<-r.Context().Done()
+		case "/service-a/silent":
+			<-r.Context().Done()
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv, reached
+}
+
+// requestLines are the log lines of the finished requests and the lines of severity ERROR.
+func requestLines(logs string) (requests []map[string]any, failures int) {
+	for text := range strings.Lines(logs) {
+		var l map[string]any
+		if json.Unmarshal([]byte(text), &l) != nil {
+			continue
+		}
+		if l["severity_text"] == "ERROR" {
+			failures++
+		}
+		if l["message"] == "request" {
+			requests = append(requests, l)
+		}
+	}
+	return requests, failures
+}
+
+// 052 TC-001 — one log line and one named span per request, also for one the client breaks off (S-001 to S-004).
+func TestTC052_001_LogLineAndSpanOfEveryRequest(t *testing.T) {
+	cases := []struct {
+		name, path string
+		serviceUp  bool
+		breakOff   string // "" no, "message" after the first message, "silence" before the service answers
+		status     float64
+		aborted    bool
+		failures   int
+		spanError  bool
+	}{
+		{"answered", "/service-a/ordinary", true, "", 200, false, 0, false},
+		{"live channel, client closes after a message", "/service-a/stream", true, "message", 200, true, 0, false},
+		{"client leaves before the answer", "/service-a/silent", true, "silence", 499, true, 0, false},
+		{"service unreachable, client waits", "/service-a/ordinary", false, "", 502, false, 1, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// given: a gateway on a real server, behind it a service that behaves like the case
+			spans := tracetest.NewSpanRecorder()
+			before := otel.GetTracerProvider()
+			otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spans)))
+			t.Cleanup(func() { otel.SetTracerProvider(before) })
+			service, reached := abortedService(t)
+			if !tc.serviceUp {
+				service.Close()
+			}
+			setup := support.NewGateway(t, support.WithConfig(func(c *gateway.Config) {
+				c.Upstreams[support.UpstreamService] = mustParse(t, service.URL)
+			}))
+			front := httptest.NewServer(setup.Handler)
+			ctx, leave := context.WithCancel(t.Context())
+			defer leave()
+			r, _ := http.NewRequestWithContext(ctx, http.MethodGet, front.URL+tc.path, nil)
+			tokencheck.AddCookie(r, tokenOf(tokencheck.RoleUser))
+
+			// when: a client sends the request of the case
+			if tc.breakOff == "silence" {
+				go func() { <-reached; leave() }()
+			}
+			resp, err := front.Client().Do(r)
+			if err == nil {
+				if tc.breakOff == "message" {
+					_, _ = resp.Body.Read(make([]byte, 16))
+					leave()
+				}
+				_ = resp.Body.Close()
+			} else if !errors.Is(err, context.Canceled) {
+				t.Fatalf("GET %s: %v", tc.path, err)
+			}
+
+			// then: one log line of the request with route and duration, one server span named after the route
+			front.Close() // waits for the end of the request
+			requests, failures := requestLines(setup.Logs.String())
+			if len(requests) != 1 || failures != tc.failures {
+				t.Fatalf("%d lines of the request, %d errors, want 1 and %d:\n%s", len(requests), failures, tc.failures, setup.Logs)
+			}
+			line := requests[0]
+			attributes, _ := line["attributes"].(map[string]any)
+			aborted, _ := attributes["client.aborted"].(bool)
+			if _, ok := attributes["http.server.request.duration"].(float64); !ok || line["http.route"] != "/service-a/" ||
+				line["severity_text"] != "INFO" || line["http.response.status_code"] != tc.status || aborted != tc.aborted {
+				t.Errorf("line %v, want INFO, route /service-a/, a duration, status %v, client.aborted %v", line, tc.status, tc.aborted)
+			}
+			server := serverSpans(spans)
+			if len(server) != 1 || server[0].Name() != "GET /service-a/" || (server[0].Status().Code == codes.Error) != tc.spanError {
+				t.Errorf("server spans %v, want one GET /service-a/, error %v", server, tc.spanError)
+			}
+		})
+	}
+}
+
+func serverSpans(spans *tracetest.SpanRecorder) []sdktrace.ReadOnlySpan {
+	var out []sdktrace.ReadOnlySpan
+	for _, s := range spans.Ended() {
+		if s.SpanKind() == trace.SpanKindServer {
+			out = append(out, s)
+		}
+	}
+	return out
+}
