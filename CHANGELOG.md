@@ -2,6 +2,12 @@
 
 Je Version: geänderte Migrationen, Wege und Events — oder dass sich nichts davon ändert.
 
+## v0.11.0
+
+- `postgres`: Der Eintrag eines Aufrufs trägt den Text der Abfrage (`db.query.text`), Werte darin sind durch `?` ersetzt. Damit erscheinen
+  Go-Services in der Liste der langsamsten Abfragen des Template (Vorhaben 057 der Workbench).
+- **Migrationen, Wege, Events:** keine Änderung. **Umstieg:** nichts zu tun.
+
 ## v0.10.0
 
 Datenbankaufrufe und Events sind im Trace vollständig zu sehen (Vorhaben 057 der Workbench).

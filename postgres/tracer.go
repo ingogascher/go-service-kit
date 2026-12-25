@@ -18,7 +18,7 @@ import (
 
 // callTracer records the calls of pgx as client spans after the OpenTelemetry conventions for databases. It is not
 // otelpgx: that one puts the message of an error into the span, in which PostgreSQL may name a value of the query, and
-// records nothing for a call without a span in its context. The text of the query is left out, it may hold values too.
+// records nothing for a call without a span in its context.
 type callTracer struct {
 	tracer   trace.Tracer
 	database string
@@ -82,9 +82,34 @@ func operationOf(sql string) string {
 	return "QUERY"
 }
 
+// literal is a value in the text of a statement: a quoted string or a number, but not the number of a parameter ($1).
+var literal = regexp.MustCompile(`'(?:[^']|'')*'|\$?\b\d+(?:\.\d+)?\b`)
+
+// textOf is the text of a statement with ? instead of its values. It is "" when a quotation mark or dollar quoting is
+// left over: the values in it are then not known for sure.
+func textOf(sql string) string {
+	text := literal.ReplaceAllStringFunc(sql, func(value string) string {
+		if strings.HasPrefix(value, "$") {
+			return value
+		}
+		return "?"
+	})
+	if strings.Contains(text, "'") || dollarQuote.MatchString(text) {
+		return ""
+	}
+	return text
+}
+
+// dollarQuote is the start or end of a dollar-quoted string ($$ or $tag$).
+var dollarQuote = regexp.MustCompile(`\$(?:[A-Za-z_]\w*)?\$`)
+
 // TraceQueryStart starts the span of a Query, QueryRow or Exec.
 func (t *callTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
-	return t.start(ctx, operationOf(data.SQL))
+	ctx = t.start(ctx, operationOf(data.SQL))
+	if text := textOf(data.SQL); text != "" {
+		trace.SpanFromContext(ctx).SetAttributes(semconv.DBQueryText(text))
+	}
+	return ctx
 }
 
 // TraceQueryEnd ends the span of a Query, QueryRow or Exec.
