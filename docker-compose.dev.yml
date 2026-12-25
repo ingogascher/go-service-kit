@@ -43,5 +43,16 @@ services:
       RABBITMQ_DEFAULT_USER: test
       RABBITMQ_DEFAULT_PASS: test
     tmpfs: ["/var/lib/rabbitmq:uid=999,gid=999,mode=0700"]
+    configs:
+      - source: broker-memory
+        target: /etc/rabbitmq/conf.d/30-memory.conf
     mem_limit: 512m
     security_opt: [no-new-privileges:true]
+
+# Speicher des Wegwerf-Brokers, dieselben Werte wie im Template (web-microservices/rabbitmq/30-memory.conf): Das WAL der
+# Quorum-Queues darf sonst bis 512 MiB wachsen, liegt hier im tmpfs und zählt damit zur Container-Grenze.
+configs:
+  broker-memory:
+    content: |
+      vm_memory_high_watermark.absolute = 384MiB
+      raft.wal_max_size_bytes = 67108864

@@ -79,7 +79,8 @@ func TestRegistry(p string) rabbitmqsetup.Registry {
 	}}
 }
 
-// Setup builds the topology of the registry with the test passwords, as the start of the stack does.
+// Setup builds the topology of the registry with the test passwords, as the start of the stack does; its queues are
+// deleted when the test ends (each one costs the broker memory, a few hundred of them its whole limit).
 func (b Broker) Setup(t testing.TB, reg rabbitmqsetup.Registry) {
 	t.Helper()
 	passwords := map[string]string{}
@@ -95,6 +96,23 @@ func (b Broker) Setup(t testing.TB, reg rabbitmqsetup.Registry) {
 	}
 	if err := rabbitmqsetup.Apply(t.Context(), cfg, reg); err != nil {
 		t.Fatalf("given: setup from the registry: %v", err)
+	}
+	t.Cleanup(func() { b.deleteQueues(t, reg) })
+}
+
+// deleteQueues deletes the queues of every consumer of the registry with what is in them.
+func (b Broker) deleteQueues(t testing.TB, reg rabbitmqsetup.Registry) {
+	t.Helper()
+	ch := b.admin(t)
+	for event, e := range reg.Events {
+		for _, consumer := range e.Consumers {
+			for _, queue := range rabbitmqsetup.ConsumerQueues(consumer, event) {
+				if _, err := ch.QueueDelete(queue, false, false, false); err != nil {
+					t.Errorf("delete queue %s: %v", queue, err)
+					return
+				}
+			}
+		}
 	}
 }
 

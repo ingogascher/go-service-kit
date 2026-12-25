@@ -132,7 +132,7 @@ func Apply(ctx context.Context, cfg Config, reg Registry) error {
 			if err := declareConsumer(ctx, api, consumer, event); err != nil {
 				return err
 			}
-			for _, q := range consumerQueues(consumer, event) {
+			for _, q := range ConsumerQueues(consumer, event) {
 				wanted[q] = true
 			}
 		}
@@ -220,8 +220,8 @@ func queueSettings(args map[string]any) map[string]any {
 	return map[string]any{"durable": true, "arguments": args}
 }
 
-// consumerQueues are the queues of the consumer for the event: its queue, its wait queues and its dead-letter queue.
-func consumerQueues(consumer, event string) []string {
+// ConsumerQueues are the queues of the consumer for the event: its queue, its wait queues and its dead-letter queue.
+func ConsumerQueues(consumer, event string) []string {
 	out := []string{messaging.QueueName(consumer, event), messaging.DeadLetterQueueName(consumer, event)}
 	for _, attempt := range retries(messaging.DefaultRetryPlan()) {
 		out = append(out, messaging.WaitQueueName(consumer, event, attempt))
