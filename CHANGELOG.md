@@ -2,6 +2,13 @@
 
 Je Version: geänderte Migrationen, Wege und Events — oder dass sich nichts davon ändert.
 
+## v0.9.1
+
+- pgx wieder v5.13.0: v5.14.0 war beim Einbau in v0.9.0 erst Stunden alt. Das Gate des Moduls meldet eine neuere Version jetzt
+  wie das der Go-Services erst, wenn sie mindestens sieben Tage alt ist.
+- **Migrationen, Wege, Events:** keine Änderung. Wer v0.9.0 schon einbindet: nach `go get …@v0.9.1` auch
+  `go get github.com/jackc/pgx/v5@v5.13.0`, Go senkt eine Version nicht von selbst.
+
 ## v0.9.0
 
 Hinter dem Gateway gilt nur noch das Bearer-Token (Vorhaben 056 der Workbench). Für den Browser ändert sich nichts, offene
