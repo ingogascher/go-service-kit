@@ -390,20 +390,33 @@ func Naming(words ...string) func(Line) bool {
 
 // --- traces ----------------------------------------------------------------------------------------------------
 
-// RecordSpans installs a tracer provider that records every span and the W3C propagator, for the rest of the test.
-func RecordSpans(t testing.TB) (*tracetest.SpanRecorder, trace.Tracer) {
-	t.Helper()
-	recorder := tracetest.NewSpanRecorder()
-	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
-	previous, previousPropagator := otel.GetTracerProvider(), otel.GetTextMapPropagator()
+// recordingProvider is the tracer provider of every RecordSpans in the test binary. It is installed once: a tracer a
+// package took before (otel.Tracer in a variable) stays with the first provider it meets.
+var recordingProvider = sync.OnceValue(func() *sdktrace.TracerProvider {
+	provider := sdktrace.NewTracerProvider()
 	otel.SetTracerProvider(provider)
 	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(propagation.TraceContext{}, propagation.Baggage{}))
-	t.Cleanup(func() {
-		_ = provider.Shutdown(context.Background())
-		otel.SetTracerProvider(previous)
-		otel.SetTextMapPropagator(previousPropagator)
-	})
+	return provider
+})
+
+// RecordSpans records every span until the end of the test; from the first call on, the test binary has a tracer
+// provider and the W3C propagator.
+func RecordSpans(t testing.TB) (*tracetest.SpanRecorder, trace.Tracer) {
+	t.Helper()
+	recorder, provider := tracetest.NewSpanRecorder(), recordingProvider()
+	provider.RegisterSpanProcessor(recorder)
+	t.Cleanup(func() { provider.UnregisterSpanProcessor(recorder) })
 	return recorder, provider.Tracer("test")
+}
+
+// SpanAttribute is the value of the attribute of the span as text, "" without it.
+func SpanAttribute(span sdktrace.ReadOnlySpan, key string) string {
+	for _, a := range span.Attributes() {
+		if string(a.Key) == key {
+			return a.Value.String()
+		}
+	}
+	return ""
 }
 
 // --- recorder --------------------------------------------------------------------------------------------------
