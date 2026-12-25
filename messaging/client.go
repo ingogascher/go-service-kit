@@ -13,6 +13,7 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/ingogascher/go-service-kit/observability"
@@ -21,8 +22,13 @@ import (
 // confirmTimeout is how long a publish waits for the broker's confirmation.
 const confirmTimeout = 10 * time.Second
 
-// attemptHeader carries the attempt of a consumer on a retried event.
-const attemptHeader = "x-attempt"
+// Headers a consumer adds to an event it hands to its own wait queue.
+const (
+	// attemptHeader carries the attempt.
+	attemptHeader = "x-attempt"
+	// senderHeader carries the sender: RabbitMQ accepts only the consumer itself as user ID of the retry.
+	senderHeader = "x-sender"
+)
 
 var tracer = otel.Tracer("bausteine/messaging")
 
@@ -147,19 +153,16 @@ func amqpError(e *amqp.Error) error {
 
 // Publish sends the event to the events exchange and waits for the broker's confirmation. Without a connection,
 // without the right to publish the event (registry) or without confirmation it returns an error and logs it with
-// name and ID of the event.
+// name and ID of the event. The sending stands in the trace the event came about in (e.Trace), without one in the
+// trace of ctx; the receivers stand under the sending.
 func (c *Client) Publish(ctx context.Context, e Event) error {
+	ctx = otel.GetTextMapPropagator().Extract(ctx, propagation.MapCarrier(e.Trace))
 	ctx, span := tracer.Start(ctx, "send "+e.Name, trace.WithSpanKind(trace.SpanKindProducer),
 		trace.WithAttributes(attribute.String("messaging.system", "rabbitmq"),
 			attribute.String("messaging.destination.name", EventsExchange), attribute.String("messaging.message.id", e.ID)))
 	defer span.End()
 	headers := amqp.Table{}
-	for k, v := range e.Trace {
-		headers[k] = v
-	}
-	if len(headers) == 0 {
-		otel.GetTextMapPropagator().Inject(ctx, tableCarrier(headers))
-	}
+	otel.GetTextMapPropagator().Inject(ctx, tableCarrier(headers))
 	err := c.send(ctx, EventsExchange, e.Name, amqp.Publishing{
 		MessageId: e.ID, Type: e.Name, Timestamp: e.OccurredAt, DeliveryMode: amqp.Persistent,
 		ContentType: "application/json", UserId: c.cfg.User, Headers: headers, Body: e.Body,
@@ -384,6 +387,10 @@ func (c *Client) process(queue string, s subscription, d amqp.Delivery) {
 			attribute.String("messaging.destination.name", queue), attribute.String("messaging.message.id", d.MessageId),
 			attribute.Int("messaging.rabbitmq.attempt", attempt)))
 	defer span.End()
+	sender := senderOf(d)
+	if sender != "" {
+		span.SetAttributes(attribute.String("messaging.sender", sender))
+	}
 	delivery := Delivery{ID: d.MessageId, Name: name, OccurredAt: d.Timestamp, Attempt: attempt, Body: d.Body}
 	err := s.handler(ctx, delivery)
 	if err == nil {
@@ -401,7 +408,7 @@ func (c *Client) process(queue string, s subscription, d amqp.Delivery) {
 	delay := c.cfg.Retry.Delay(attempt + 1)
 	retry := amqp.Publishing{
 		MessageId: d.MessageId, Type: name, Timestamp: d.Timestamp, DeliveryMode: amqp.Persistent,
-		ContentType: d.ContentType, Headers: retryHeaders(d.Headers, attempt+1), Body: d.Body,
+		ContentType: d.ContentType, Headers: retryHeaders(d.Headers, attempt+1, sender), Body: d.Body,
 		Expiration: strconv.FormatInt(delay.Milliseconds(), 10),
 	}
 	if sendErr := c.send(ctx, RetryExchange, WaitQueueName(c.cfg.User, s.event, attempt+1), retry); sendErr != nil {
@@ -448,8 +455,18 @@ func deadLetteredFrom(queue string, headers amqp.Table) bool {
 	return false
 }
 
-// retryHeaders are the headers of a retried event: the trace and the next attempt, without RabbitMQ's own.
-func retryHeaders(in amqp.Table, attempt int) amqp.Table {
+// senderOf is the service that sent the event: the user ID of the message, which RabbitMQ checks against the user of the
+// connection, for a retry the header the consumer noted it in; "" if the message names none.
+func senderOf(d amqp.Delivery) string {
+	if d.UserId != "" {
+		return d.UserId
+	}
+	sender, _ := d.Headers[senderHeader].(string)
+	return sender
+}
+
+// retryHeaders are the headers of a retried event: the trace, the next attempt and the sender, without RabbitMQ's own.
+func retryHeaders(in amqp.Table, attempt int, sender string) amqp.Table {
 	out := amqp.Table{}
 	for k, v := range in {
 		switch k {
@@ -460,6 +477,9 @@ func retryHeaders(in amqp.Table, attempt int) amqp.Table {
 		}
 	}
 	out[attemptHeader] = int32(attempt) //nolint:gosec // G115: attempts are a handful
+	if sender != "" {
+		out[senderHeader] = sender
+	}
 	return out
 }
 

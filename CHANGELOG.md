@@ -2,6 +2,20 @@
 
 Je Version: geänderte Migrationen, Wege und Events — oder dass sich nichts davon ändert.
 
+## v0.10.0
+
+Datenbankaufrufe und Events sind im Trace vollständig zu sehen (Vorhaben 057 der Workbench).
+
+- Neu: Paket `postgres`. `postgres.Open(ctx, url)` öffnet die Datenbank eines Service und zeichnet jeden Aufruf mit Dauer und
+  Adresse der Datenbank auf, einen gescheiterten als Fehler, nie mit Werten der Abfrage. Der Auth-Service nutzt es.
+- Events: Das Senden steht im Trace der Anfrage, aus der das Event entstand (bisher in einem eigenen), der Empfang unter dem
+  Senden. Der Eintrag des Empfangs nennt den Sender im Attribut `messaging.sender`, auch bei einem erneuten Versuch.
+- Tests: `messagingtest.RecordSpans` zeichnet auch in mehreren Tests desselben Programms auf; der Provider bleibt danach
+  installiert. Neu: `messagingtest.SpanAttribute`.
+- **Umstieg:** Ein Service mit eigener Datenbank ersetzt `pgxpool.New(ctx, url)` samt `Ping` durch `postgres.Open(ctx, url)`,
+  sonst fehlen seine Datenbankaufrufe im Trace. Für Auth-Service und Events ist nichts zu tun.
+- **Migrationen, Wege, Events:** keine Änderung.
+
 ## v0.9.1
 
 - pgx wieder v5.13.0: v5.14.0 war beim Einbau in v0.9.0 erst Stunden alt. Das Gate des Moduls meldet eine neuere Version jetzt

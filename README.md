@@ -14,6 +14,7 @@ verdrahtet nur noch: Konfiguration, Routentabelle, Rollen-Set und seine Erweiter
 | `contracts`, `cmd/contracts` | schreibt die Events des Moduls in die Registry eines Vertrags-Repos (`sync`) bzw. vergleicht (`check`) |
 | `tokencheck` | Token-Prüfung, Routentabelle der Services (`Register`), Rollen-Set; `tokencheck/tokentest` für Tests |
 | `messaging`, `rabbitmqsetup`, `cmd/rabbitmq-setup` | Events über RabbitMQ: Outbox, Empfang, Aufbau aus der Registry |
+| `postgres` | Datenbank eines Service öffnen (`postgres.Open(ctx, url)`), jeder Aufruf steht im Trace |
 | `live` | Live-Kanal: Meldungen an angemeldete Browser als Server-Sent Events, Live-Events mit Rollen aus `LIVE_EVENTS`; Einstieg des live-service `live.Main(live.Project{…})` |
 | `service` | Start eines Go-Service aus der Umgebung: Logs, Traces, Token-Prüfung mit den Schlüsseln des Auth-Service, Verbindung zu RabbitMQ; `service.FromEnv(…)`, dann `Setup.LoadKeys(ctx)`; `service/servicetest` für Tests |
 | `overview`, `cmd/overview` | Generator der Übersicht unter `docs/overview/` und des Abdeckungsberichts; liest die Routentabelle eines Service unter `internal/app` und in seinem Einstieg (`cmd/<service>/`) |
@@ -169,6 +170,24 @@ return server.Serve(ctx, setup.Logger, server.ListenAddress(os.Getenv), h)
   oder ungültige Angabe oben. Die Meldung nennt Rolle bzw. Angabe.
 - **Tests:** `service/servicetest` bringt die Standard-Umgebung (`Standard`), einen Ersatz-Auth-Service mit dem
   Schlüssel `K1` aus `tokentest` und Tokens der Standard-Benutzer, ausgestellt jetzt.
+
+### Datenbank im Trace (`postgres.Open`)
+Ein Service öffnet seine PostgreSQL-Datenbank mit `pool, err := postgres.Open(ctx, os.Getenv("DATABASE_URL"))` und bekommt einen
+gewöhnlichen `*pgxpool.Pool`; der Auth-Service nutzt denselben Baustein.
+
+- **Eintrag je Aufruf** (Abfrage, Batch, `CopyFrom`, neue Verbindung) mit Dauer, im Trace des übergebenen Kontexts: also den
+  Kontext der Anfrage bzw. des Handlers durchreichen. Ein Aufruf ohne Anfrage steht in einem eigenen Trace ohne Eltern.
+- **Attribute:** `db.system.name` (`postgresql`), `db.namespace`, `server.address`, `server.port`, `db.operation.name` (`SELECT`,
+  `INSERT`, `BATCH`, `COPY`, `CONNECT` …). Der Name des Eintrags ist Operation und Datenbank (`SELECT auth`).
+- **Gescheitert:** Der Eintrag ist als Fehler markiert, `error.type` und `db.response.status_code` nennen den SQLSTATE.
+- **Keine Werte:** Text der Abfrage, Parameter und Fehlermeldung (Postgres nennt darin Werte) stehen nicht im Eintrag.
+
+### Events im Trace (`messaging`)
+- **Senden** steht im Trace der Anfrage, aus der das Event entstand (`messaging.NewEvent(ctx, …)` merkt ihn, auch über den
+  Postausgang), ohne Anfrage in einem neuen Trace. Jeder **Empfang** steht unter dem Senden.
+- **Sender:** Der Eintrag des Empfangs nennt ihn im Attribut `messaging.sender`, aus der `user_id` der Nachricht, die RabbitMQ
+  gegen den angemeldeten Benutzer prüft. Ein erneuter Versuch behält Trace und Sender (Header `x-sender` in der
+  Wartewarteschlange des Empfängers). Fehlt die `user_id`, fehlt das Attribut.
 
 ### Einstieg des live-service (`live.Main`, `live.Project`)
 Ein live-service eines Projekts ist nur sein Einstieg mit Rollen-Set und Routentabelle — wie Gateway und Auth-Service:
