@@ -2,6 +2,42 @@
 
 Je Version: geänderte Migrationen, Wege und Events — oder dass sich nichts davon ändert.
 
+## v0.9.0
+
+Hinter dem Gateway gilt nur noch das Bearer-Token (Vorhaben 056 der Workbench). Für den Browser ändert sich nichts, offene
+Sitzungen gelten weiter.
+
+- Das Gateway reicht das Token im Header `Authorization: Bearer` weiter statt im Cookie. Das Cookie `access_token` erreicht
+  keinen Service mehr, andere Cookies bleiben.
+- Jeder Service mit `tokencheck`, auch Auth-Service und live-service, nimmt das Token nur aus diesem Header. Steht es nur im
+  Cookie: 401; tragen beide eines, gilt der Header (bisher 401 bei zwei verschiedenen).
+- Der Auth-Service setzt und löscht kein Cookie mehr, das tut das Gateway.
+- Gateway: neue Einstellung `Route.WithoutToken` — das Ziel bekommt kein Token, Anmeldung und Weg-Rollen gelten weiter. Ein Weg
+  mit `PassAuthorization` gibt das Token nie weiter.
+- Code: `tokencheck.CookieName` und `tokencheck.Cookies` heißen `gateway.CookieName` und `gateway.Cookies` (`Set` und `Clear`
+  nehmen den `http.Header` der Antwort); `tokencheck.AddCookie` entfällt, neu ist `tokencheck.SetBearer`. Neu sind auch
+  `tokencheck.TokenBody` und `NewTokenBody`, die Antwort von Login und Erneuern.
+- Der Auth-Service liest `PROJECT_URL` nicht mehr; sie diente nur dem Cookie. Das Gateway braucht sie weiter.
+
+- **Migrationen:** keine.
+- **Wege:** `POST /auth/login` und `POST /auth/refresh` des Auth-Service antworten zusätzlich mit `access_token` und
+  `expires_in` (Sekunden); mit `POST /auth/logout` setzen und löschen sie kein Cookie mehr. Am Gateway sind alle drei
+  unverändert.
+- **Events:** keine.
+
+### Umstieg
+Gateway, Auth-Service und jeder Service, der das Cookie selbst liest, wechseln **gemeinsam**, in einem Deploy; einen Übergang mit
+beidem gibt es nicht.
+
+1. Wege zu fremden Oberflächen (Grafana, RabbitMQ) in der Routentabelle des Gateways bekommen `WithoutToken: true`; mit
+   `PassAuthorization: true` ist nichts zu tun.
+2. Services, die das Cookie `access_token` selbst lesen (auch in anderen Sprachen), nehmen das Token aus
+   `Authorization: Bearer`.
+3. Tests: Anfragen an Services mit `tokencheck.SetBearer` statt `tokencheck.AddCookie`; an das Gateway weiter mit dem Cookie
+   `gateway.CookieName`.
+4. Verträge: Zugang der Services ist der Bearer-Header; Login und Erneuern des Auth-Service nennen die zwei neuen Felder.
+5. `PROJECT_URL` kann beim Auth-Service entfallen.
+
 ## v0.8.0
 
 Abgebrochene Anfragen, Meldungen von OpenTelemetry, Erneuern und Zeitpunkt im Event (Vorhaben 052 der Workbench).

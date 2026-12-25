@@ -161,20 +161,19 @@ func routes(cfg config, opts Options, store *users.Store, hasher passwords.Hashe
 	verifier := tokencheck.NewVerifier(keys, tokencheck.Config{Issuer: cfg.issuer, Roles: set})
 	_ = verifier.LoadKeys(context.Background()) // in memory, cannot fail
 	issuer := tokens.NewIssuer(cfg.current, cfg.issuer, cfg.lifetimes.TokenTTL, time.Now)
-	cookies := tokencheck.Cookies{Secure: cfg.projectURL.Scheme == "https", IdleTimeout: cfg.lifetimes.IdleTimeout, Now: time.Now}
 	clients := clientaddr.Resolver{TrustedProxies: cfg.trustedProxies}
 	brake := throttle.New(throttle.Limits{PerName: cfg.failuresPerName, PerAddress: cfg.failuresPerAddr, Window: cfg.failureWindow}, time.Now)
 	manage := &usermanagement.Handlers{Users: store, Hasher: hasher, Logger: logger, Roles: set, Rule: opts.PasswordRule}
 	signIn := &login.Handler{
-		Users: store, Hasher: hasher, Brake: brake, Clients: clients, Issuer: issuer, Cookies: cookies, Logger: logger,
+		Users: store, Hasher: hasher, Brake: brake, Clients: clients, Issuer: issuer, Logger: logger,
 		Slots: make(chan struct{}, cfg.maxConcurrent), DummyHash: dummy, Claims: claims,
 	}
 	renew := &refresh.Handler{
 		Service: refresh.NewService(refresh.PostgresStore{Pool: store.Pool()}, verifier, issuer,
 			refresh.Rules{MaxAge: cfg.lifetimes.SessionMaxAge, IdleTimeout: cfg.lifetimes.IdleTimeout}, time.Now).WithClaims(claims),
-		Cookies: cookies, Logger: logger,
+		Logger: logger,
 	}
-	signOut := &logout.Handler{Users: store, Verifier: verifier, Cookies: cookies, Logger: logger}
+	signOut := &logout.Handler{Users: store, Verifier: verifier, Logger: logger}
 	changePassword := &password.Handler{Users: store, Hasher: hasher, Brake: brake, Clients: clients, Logger: logger, Rule: opts.PasswordRule}
 	admin := []tokencheck.Role{tokencheck.RoleAdmin}
 

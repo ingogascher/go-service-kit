@@ -1,5 +1,6 @@
 // Package tokencheck verifies the access tokens of the auth service (EdDSA, key ID, issuer, claims, expiry) with the
-// public keys from a key source (JWKS), and authorizes requests by role. The gateway, the auth service and every Go
+// public keys from a key source (JWKS), takes them from requests only as bearer token (the token cookie ends at the
+// gateway), and authorizes requests by role. The gateway, the auth service and every Go
 // service use it; the identity comes only from the verified token (ADR "Gateway authenticates, services authorize").
 package tokencheck
 
@@ -17,9 +18,6 @@ import (
 
 	"github.com/ingogascher/go-service-kit/jsonhttp"
 )
-
-// CookieName is the name of the cookie that carries the access token.
-const CookieName = "access_token"
 
 // Role is one of the predefined roles.
 type Role string
@@ -231,29 +229,19 @@ func identityOf(c claims, set []Role) (Identity, bool) {
 	return Identity{UserID: c.Subject, Name: c.Name, Role: role, SessionID: c.SessionID, ExpiresAt: c.ExpiresAt.Time}, true
 }
 
-// TokenFromRequest takes the token from the cookie or the Authorization header (Bearer). Both present and
-// different: ErrInvalid; none: ErrNoToken.
+// TokenFromRequest takes the token from the Authorization header (Bearer); a cookie never counts. A header of another
+// form: ErrInvalid; none: ErrNoToken.
 func TokenFromRequest(r *http.Request) (string, error) {
-	var fromCookie, fromHeader string
-	if c, err := r.Cookie(CookieName); err == nil {
-		fromCookie = c.Value
+	h := r.Header.Get("Authorization")
+	if h == "" {
+		return "", ErrNoToken
 	}
-	if h := r.Header.Get("Authorization"); h != "" {
-		scheme, token, found := strings.Cut(h, " ")
-		if !found || !strings.EqualFold(scheme, "Bearer") || strings.TrimSpace(token) == "" {
-			return "", ErrInvalid
-		}
-		fromHeader = strings.TrimSpace(token)
-	}
-	switch {
-	case fromCookie != "" && fromHeader != "" && fromCookie != fromHeader:
+	scheme, token, _ := strings.Cut(h, " ")
+	token = strings.TrimSpace(token)
+	if !strings.EqualFold(scheme, "Bearer") || token == "" {
 		return "", ErrInvalid
-	case fromCookie != "":
-		return fromCookie, nil
-	case fromHeader != "":
-		return fromHeader, nil
 	}
-	return "", ErrNoToken
+	return token, nil
 }
 
 // SetBearer puts the token into the Authorization header (Bearer) of a request to a service, replacing the one it has.

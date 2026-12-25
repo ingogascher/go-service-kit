@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/ingogascher/go-service-kit/gateway"
 	"github.com/ingogascher/go-service-kit/observability"
 	"github.com/ingogascher/go-service-kit/tokencheck"
 	"github.com/ingogascher/go-service-kit/tokencheck/tokentest"
@@ -35,7 +36,6 @@ const DefaultClient = "192.0.2.10"
 // BaseEnv is the environment of the service in the tests (database added by Start).
 func BaseEnv() map[string]string {
 	return map[string]string{
-		"PROJECT_URL":              "http://localhost:8080",
 		"AUTH_SIGNING_KEY":         tokentest.K1.PKCS8Base64(),
 		"AUTH_SIGNING_KEY_ID":      tokentest.K1.ID,
 		"AUTH_TOKEN_ISSUER":        tokentest.Issuer,
@@ -274,10 +274,10 @@ func (a *App) Refresh(token string) *httptest.ResponseRecorder {
 	return a.Do(http.MethodPost, "/auth/refresh", nil, token, "")
 }
 
-// TokenCookie is the access token cookie of a response, nil if none.
+// TokenCookie is the token cookie of a response, nil if none (the auth service never sets it).
 func TokenCookie(w *httptest.ResponseRecorder) *http.Cookie {
 	for _, c := range w.Result().Cookies() {
-		if c.Name == tokencheck.CookieName {
+		if c.Name == gateway.CookieName {
 			return c
 		}
 	}
@@ -289,13 +289,8 @@ func IssuedToken(w *httptest.ResponseRecorder) string {
 	var body struct {
 		AccessToken string `json:"access_token"`
 	}
-	if json.Unmarshal(w.Body.Bytes(), &body) == nil && body.AccessToken != "" {
-		return body.AccessToken
-	}
-	if c := TokenCookie(w); c != nil {
-		return c.Value
-	}
-	return ""
+	_ = json.Unmarshal(w.Body.Bytes(), &body)
+	return body.AccessToken
 }
 
 // Body decodes a JSON body into a map.

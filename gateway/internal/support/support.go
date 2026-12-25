@@ -68,7 +68,8 @@ type Recorded struct {
 	Path   string
 	Header http.Header
 	Body   []byte
-	Cookie string // value of the access token cookie, "" if none
+	// Cookie is the token of the browser's cookie as it reached the fake (Authorization: Bearer), "" if none.
+	Cookie string
 }
 
 type recorder struct {
@@ -79,9 +80,7 @@ type recorder struct {
 func (r *recorder) record(req *http.Request) Recorded {
 	body, _ := io.ReadAll(req.Body)
 	rec := Recorded{Method: req.Method, URI: req.RequestURI, Path: req.URL.Path, Header: req.Header.Clone(), Body: body}
-	if c, err := req.Cookie(tokencheck.CookieName); err == nil {
-		rec.Cookie = c.Value
-	}
+	rec.Cookie, _ = tokencheck.TokenFromRequest(req)
 	r.mu.Lock()
 	r.requests = append(r.requests, rec)
 	r.mu.Unlock()
@@ -150,13 +149,6 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-// fakeCookies are the cookies of the fake: token 30 min, idle timeout 60 min, like the auth service.
-var fakeCookies = tokencheck.Cookies{IdleTimeout: 60 * time.Minute}
-
-func tokenCookie(w http.ResponseWriter, token string) {
-	fakeCookies.Set(w, token, time.Now().Add(30*time.Minute))
-}
-
 // ServeHTTP answers like the auth service.
 func (a *AuthFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	a.record(r)
@@ -168,8 +160,7 @@ func (a *AuthFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if a.LoginAnswer.write(w) {
 			return
 		}
-		tokenCookie(w, StandardToken)
-		writeJSON(w, http.StatusOK, userAnna)
+		writeJSON(w, http.StatusOK, SignedIn(StandardToken))
 	case "POST /auth/refresh":
 		if a.RefreshAnswer.write(w) {
 			return
@@ -182,13 +173,11 @@ func (a *AuthFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if a.RefreshToken != "" {
 			token = a.RefreshToken
 		}
-		tokenCookie(w, token)
-		writeJSON(w, http.StatusOK, userAnna)
+		writeJSON(w, http.StatusOK, SignedIn(token))
 	case "POST /auth/logout":
 		if a.LogoutAnswer.write(w) {
 			return
 		}
-		fakeCookies.Clear(w)
 		w.WriteHeader(http.StatusNoContent)
 	default:
 		writeJSON(w, http.StatusOK, userAnna)
@@ -326,7 +315,9 @@ func Request(method, path, token string, body io.Reader) *http.Request {
 }
 
 // AddCookie puts the token into the cookie of a request, like the browser.
-func AddCookie(r *http.Request, token string) { tokencheck.AddCookie(r, token) }
+func AddCookie(r *http.Request, token string) {
+	r.AddCookie(&http.Cookie{Name: gateway.CookieName, Value: token}) //nolint:gosec // G124: a request cookie carries no attributes
+}
 
 // JSONBody is a request body with the JSON of v.
 func JSONBody(v any) io.Reader {
@@ -337,7 +328,7 @@ func JSONBody(v any) io.Reader {
 // TokenCookie returns the access token cookie a response sets, nil if none.
 func TokenCookie(w *httptest.ResponseRecorder) *http.Cookie {
 	for _, c := range w.Result().Cookies() {
-		if c.Name == tokencheck.CookieName {
+		if c.Name == gateway.CookieName {
 			return c
 		}
 	}

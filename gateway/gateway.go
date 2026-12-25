@@ -1,7 +1,9 @@
 // Package gateway is the public entrance of the project: it forwards only the routes of its route list, lets a request
 // through to a service only with a valid token in the cookie (renewing an expired one within the idle timeout at the
 // auth service) and, on a route with roles, only with one of them; it checks the origin of state-changing and upgrade
-// requests and streams the body up to the limit of the route. Where one role or a fixed group of roles decides, the
+// requests and streams the body up to the limit of the route. The token cookie ends here: a service gets the token as
+// bearer token (or none, Route.WithoutToken), and the gateway alone sets and clears the cookie, from the answers of the
+// auth service to login, renewal and logout. Where one role or a fixed group of roles decides, the
 // gateway checks it; a service that treats roles differently on one route checks the token itself.
 package gateway
 
@@ -52,7 +54,7 @@ type Gateway struct {
 	verifier *tokencheck.Verifier
 	client   *http.Client
 	clients  clientaddr.Resolver
-	cookies  tokencheck.Cookies
+	cookies  Cookies
 	proxies  map[string]*httputil.ReverseProxy
 	routes   []Route
 }
@@ -74,7 +76,7 @@ func New(cfg Config, routes []Route, logger *slog.Logger) (*Gateway, error) {
 		verifier: tokencheck.NewVerifier(jwks, tokencheck.Config{Issuer: cfg.Issuer, Roles: cfg.Roles, RefreshInterval: cfg.KeyRefreshInterval, Now: cfg.Now}),
 		client:   client,
 		clients:  clientaddr.Resolver{TrustedProxies: cfg.TrustedProxies},
-		cookies:  tokencheck.Cookies{Secure: cfg.ProjectURL.Scheme == "https", IdleTimeout: cfg.IdleTimeout, Now: cfg.Now},
+		cookies:  Cookies{Secure: cfg.ProjectURL.Scheme == "https", IdleTimeout: cfg.IdleTimeout, Now: cfg.Now},
 		proxies:  map[string]*httputil.ReverseProxy{},
 		routes:   routes,
 	}

@@ -57,7 +57,7 @@ func (g *Gateway) routeHandler(route Route) http.Handler {
 		}
 		limitBody(w, r, limit)
 		prepareUpstream(r, route, token, g.clients.ClientAddress(r))
-		g.proxies[route.Upstream].ServeHTTP(w, withClientAnswer(r, w))
+		g.proxies[route.Upstream].ServeHTTP(w, withSessionPath(withClientAnswer(r, w), sessionPath(route, r)))
 	})
 }
 
@@ -94,20 +94,20 @@ func (g *Gateway) sameOrigin(origin string) bool {
 // authenticate returns the token to pass on and its identity: the one of the cookie if valid, a renewed one if it
 // expired within the idle timeout. Otherwise it answers (401, or 503 without keys or auth service) and returns false.
 func (g *Gateway) authenticate(w http.ResponseWriter, r *http.Request) (string, tokencheck.Identity, bool) {
-	c, err := r.Cookie(tokencheck.CookieName)
-	if err != nil || c.Value == "" {
+	token := tokenOfCookie(r)
+	if token == "" {
 		jsonhttp.Error(w, http.StatusUnauthorized, "unauthorized")
 		return "", tokencheck.Identity{}, false
 	}
-	id, err := g.verifier.Verify(r.Context(), c.Value)
+	id, err := g.verifier.Verify(r.Context(), token)
 	switch {
 	case err == nil:
-		return c.Value, id, true
+		return token, id, true
 	case errors.Is(err, tokencheck.ErrNoKeys):
 		jsonhttp.Error(w, http.StatusServiceUnavailable, "keys_unavailable")
 		return "", tokencheck.Identity{}, false
 	case errors.Is(err, tokencheck.ErrExpired) && g.cfg.Now().Sub(id.ExpiresAt) <= g.cfg.IdleTimeout:
-		return g.renew(w, r, c.Value)
+		return g.renew(w, r, token)
 	}
 	jsonhttp.Error(w, http.StatusUnauthorized, "unauthorized")
 	return "", tokencheck.Identity{}, false
@@ -142,28 +142,37 @@ func limitBody(w http.ResponseWriter, r *http.Request, limit int64) {
 	r.Body = &requestBody{ReadCloser: http.MaxBytesReader(w, r.Body, limit)}
 }
 
-// prepareUpstream sets what the upstream sees: the token only in the cookie (the renewed one, if any), no
-// Authorization header unless the route passes it, no X-Forwarded-Prefix of the client, the path without the prefix
-// of a prefix route, and the client address as X-Forwarded-For.
+// prepareUpstream sets what the upstream sees: no token cookie, the Authorization header of its route
+// (setAuthorization), no X-Forwarded-Prefix of the client, the path without the prefix of a prefix route, and the client
+// address as X-Forwarded-For. token is the checked token ("" on a public route).
 func prepareUpstream(r *http.Request, route Route, token, client string) {
-	if !route.PassAuthorization {
-		r.Header.Del("Authorization")
-	}
 	r.Header.Del("X-Forwarded-Prefix")
 	if route.StripPrefix {
 		stripPrefix(r, route.Path)
 	}
-	if token != "" {
-		cookies := r.Cookies()
-		r.Header.Del("Cookie")
-		for _, c := range cookies {
-			if c.Name != tokencheck.CookieName {
-				r.AddCookie(c)
-			}
+	fromCookie := tokenOfCookie(r)
+	dropTokenCookie(r.Header)
+	if path := sessionPath(route, r); path == refreshPath || path == logoutPath {
+		// The auth service decides about this token itself, also about an expired one.
+		route = Route{}
+		if token == "" {
+			token = fromCookie
 		}
-		tokencheck.AddCookie(r, token)
 	}
+	setAuthorization(r, route, token)
 	r.Header.Set("X-Forwarded-For", client)
+}
+
+// setAuthorization gives the service the token as bearer token, replacing an Authorization header of the client. A route
+// that passes the one of the client leaves it; a route without token and a public one get none.
+func setAuthorization(r *http.Request, route Route, token string) {
+	switch {
+	case route.PassAuthorization:
+	case route.WithoutToken || token == "":
+		r.Header.Del("Authorization")
+	default:
+		tokencheck.SetBearer(r, token)
+	}
 }
 
 // stripPrefix removes the path of the prefix route (without its trailing slash) from the path as sent — encoded parts
@@ -193,12 +202,12 @@ func (g *Gateway) reverseProxy(target *url.URL) *httputil.ReverseProxy {
 		},
 		Transport:      observability.Transport(nil),
 		ErrorHandler:   g.upstreamFailed,
-		ModifyResponse: endEventStreamOnStop,
+		ModifyResponse: g.serviceAnswered,
 	}
 }
 
 // upstreamFailed answers a forward that ended without an answer of the service: 413 if the body went over the limit of
-// its route, 400 if the client did not deliver it (too slow, broken), else 502. A client that has left gets none: the
+// its route, 400 if the client did not deliver it (too slow, broken), else 502 (also a login or renewal without token). A client that has left gets none: the
 // status 499 stands only in the log line and the span.
 func (g *Gateway) upstreamFailed(w http.ResponseWriter, r *http.Request, err error) {
 	if body, ok := r.Body.(*requestBody); ok {
@@ -215,6 +224,6 @@ func (g *Gateway) upstreamFailed(w http.ResponseWriter, r *http.Request, err err
 		w.WriteHeader(statusClientClosedRequest)
 		return
 	}
-	observability.Error(r.Context(), g.logger, "upstream unreachable", err, "event.name", "gateway.upstream_failed")
+	observability.Error(r.Context(), g.logger, "no usable answer of the upstream", err, "event.name", "gateway.upstream_failed")
 	jsonhttp.Error(w, http.StatusBadGateway, "upstream_unavailable")
 }

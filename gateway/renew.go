@@ -11,7 +11,7 @@ import (
 	"github.com/ingogascher/go-service-kit/tokencheck"
 )
 
-// errAuthUnavailable: the auth service did not answer the renewal (unreachable or 5xx).
+// errAuthUnavailable: the auth service did not answer the renewal (unreachable, 5xx or an answer without token).
 var errAuthUnavailable = errors.New("auth service unavailable")
 
 // renew asks the auth service for a new token, sets the cookie and returns the new token with its identity. A refusal
@@ -32,35 +32,36 @@ func (g *Gateway) renew(w http.ResponseWriter, r *http.Request, old string) (str
 		jsonhttp.Error(w, http.StatusUnauthorized, "unauthorized")
 		return "", tokencheck.Identity{}, false
 	}
-	g.cookies.Set(w, token, id.ExpiresAt)
+	g.cookies.Set(w.Header(), token, id.ExpiresAt)
 	return token, id, true
 }
 
 // refreshAtAuth calls the refresh route of the auth service with the old token and the client address.
 func (g *Gateway) refreshAtAuth(r *http.Request, old string) (string, error) {
-	target := g.cfg.Upstreams[UpstreamAuth].JoinPath("/auth/refresh")
+	target := g.cfg.Upstreams[UpstreamAuth].JoinPath(refreshPath)
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, target.String(), nil)
 	if err != nil {
 		return "", err
 	}
-	tokencheck.AddCookie(req, old)
+	tokencheck.SetBearer(req, old)
 	req.Header.Set("X-Forwarded-For", g.clients.ClientAddress(r))
 	resp, err := g.client.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", errAuthUnavailable, err)
 	}
-	defer func() { _ = resp.Body.Close() }()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+	defer func() {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxTokenAnswer)) // keeps the connection
+		_ = resp.Body.Close()
+	}()
 	switch {
 	case resp.StatusCode >= 500:
 		return "", fmt.Errorf("%w: status %d", errAuthUnavailable, resp.StatusCode)
 	case resp.StatusCode != http.StatusOK:
 		return "", fmt.Errorf("refused: status %d", resp.StatusCode)
 	}
-	for _, c := range resp.Cookies() {
-		if c.Name == tokencheck.CookieName && c.Value != "" {
-			return c.Value, nil
-		}
+	answer, err := readTokenBody(resp.Body)
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", errAuthUnavailable, err)
 	}
-	return "", errors.New("refresh answer without token")
+	return answer.AccessToken, nil
 }

@@ -3,7 +3,6 @@ package auth
 import (
 	"errors"
 	"fmt"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -15,7 +14,6 @@ import (
 // lifetimes come from Options.SessionLifetimes.
 type config struct {
 	databaseURL     string
-	projectURL      *url.URL
 	current         tokens.Key
 	previous        *tokens.Key
 	issuer          string
@@ -41,13 +39,6 @@ func loadConfig(getenv func(string) string) (config, error) {
 		failuresPerAddr: r.number("AUTH_LOGIN_MAX_FAILURES_PER_ADDRESS", 20),
 		failureWindow:   r.duration("AUTH_LOGIN_FAILURE_WINDOW", 15*time.Minute),
 		maxConcurrent:   r.number("AUTH_LOGIN_MAX_CONCURRENT", 4),
-	}
-	if raw := r.required("PROJECT_URL"); raw != "" {
-		u, err := url.Parse(raw)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			r.fail(fmt.Errorf("PROJECT_URL: not an http(s) address: %q", raw))
-		}
-		c.projectURL = u
 	}
 	c.current = r.key("AUTH_SIGNING_KEY", "AUTH_SIGNING_KEY_ID", true)
 	if prev := r.key("AUTH_PREVIOUS_SIGNING_KEY", "AUTH_PREVIOUS_SIGNING_KEY_ID", false); prev.Private != nil {

@@ -1,5 +1,5 @@
-// Package login signs a user in: name (regardless of case) and password give a new session and a token in the
-// cookie. Every failure answers the same; the time does not tell whether the name exists; the login brake and the
+// Package login signs a user in: name (regardless of case) and password give a new session and a token in
+// the answer. Every failure answers the same; the time does not tell whether the name exists; the login brake and the
 // limit of concurrent logins protect the password hashing.
 package login
 
@@ -37,7 +37,6 @@ type Handler struct {
 	Brake   *throttle.Limiter
 	Clients clientaddr.Resolver
 	Issuer  *tokens.Issuer
-	Cookies tokencheck.Cookies
 	Logger  *slog.Logger
 	// Slots limits concurrent logins (one token per running login); full: 503.
 	Slots chan struct{}
@@ -121,7 +120,7 @@ func (h *Handler) passwordMatches(ctx context.Context, req request, addr string,
 	return false
 }
 
-// openSession opens a session, issues its token and answers with the identity.
+// openSession opens a session, issues its token and answers with identity and token.
 func (h *Handler) openSession(w http.ResponseWriter, r *http.Request, user users.User, ownClaims map[string]any) {
 	ctx := r.Context()
 	sessionID, err := h.Users.OpenSession(ctx, user.ID)
@@ -137,8 +136,8 @@ func (h *Handler) openSession(w http.ResponseWriter, r *http.Request, user users
 		return
 	}
 	web.Event(ctx, h.Logger, Event, user.ID, web.ResultSuccess)
-	h.Cookies.Set(w, token, exp)
-	jsonhttp.Write(w, http.StatusOK, tokencheck.IdentityBody{UserID: user.ID, Name: user.Name, Role: user.Role})
+	identity := tokencheck.IdentityBody{UserID: user.ID, Name: user.Name, Role: user.Role}
+	jsonhttp.Write(w, http.StatusOK, tokencheck.NewTokenBody(identity, token, exp))
 }
 
 // ownClaims are the own claims of the project for the user, none without a source.

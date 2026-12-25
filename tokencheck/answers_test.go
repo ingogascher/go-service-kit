@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ingogascher/go-service-kit/gateway"
 	"github.com/ingogascher/go-service-kit/jsonhttp"
 	"github.com/ingogascher/go-service-kit/tokencheck"
 	"github.com/ingogascher/go-service-kit/tokencheck/tokentest"
@@ -23,26 +24,26 @@ var tokenExpiry = tokentest.Now.Add(tokentest.TokenTTL)
 type answerCase struct {
 	name       string
 	projectURL string
-	act        func(w http.ResponseWriter, cookies tokencheck.Cookies)
+	act        func(w http.ResponseWriter, cookies gateway.Cookies)
 	check      func(t *testing.T, w *httptest.ResponseRecorder, secure bool)
 }
 
-func setTokenCookie(w http.ResponseWriter, cookies tokencheck.Cookies) {
-	cookies.Set(w, "token-value", tokenExpiry)
+func setTokenCookie(w http.ResponseWriter, cookies gateway.Cookies) {
+	cookies.Set(w.Header(), "token-value", tokenExpiry)
 }
 
-func clearTokenCookie(w http.ResponseWriter, cookies tokencheck.Cookies) {
-	cookies.Clear(w)
+func clearTokenCookie(w http.ResponseWriter, cookies gateway.Cookies) {
+	cookies.Clear(w.Header())
 }
 
-func writeIdentity(w http.ResponseWriter, _ tokencheck.Cookies) {
+func writeIdentity(w http.ResponseWriter, _ gateway.Cookies) {
 	id := tokencheck.Identity{UserID: tokentest.Anna.ID, Name: tokentest.Anna.Name, Role: tokencheck.RoleUser,
 		SessionID: tokentest.AnnaSession, ExpiresAt: tokenExpiry}
 	jsonhttp.Write(w, http.StatusOK, id.Body())
 }
 
-func get(path string) func(w http.ResponseWriter, _ tokencheck.Cookies) {
-	return func(w http.ResponseWriter, _ tokencheck.Cookies) {
+func get(path string) func(w http.ResponseWriter, _ gateway.Cookies) {
+	return func(w http.ResponseWriter, _ gateway.Cookies) {
 		jsonhttp.NewServeMux().ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
 	}
 }
@@ -51,8 +52,8 @@ func get(path string) func(w http.ResponseWriter, _ tokencheck.Cookies) {
 func onlyTokenCookie(t *testing.T, w *httptest.ResponseRecorder) *http.Cookie {
 	t.Helper()
 	cookies := w.Result().Cookies()
-	if len(cookies) != 1 || cookies[0].Name != tokencheck.CookieName {
-		t.Fatalf("cookies %+v, want one %s", cookies, tokencheck.CookieName)
+	if len(cookies) != 1 || cookies[0].Name != gateway.CookieName {
+		t.Fatalf("cookies %+v, want one %s", cookies, gateway.CookieName)
 	}
 	return cookies[0]
 }
@@ -121,7 +122,7 @@ func TestCookieIdentityHealthAndUnknownPaths(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			// given: the building block with the project address of the case and an idle timeout of 60 min
 			secure := strings.HasPrefix(tc.projectURL, "https:")
-			cookies := tokencheck.Cookies{Secure: secure, IdleTimeout: idleTimeout, Now: func() time.Time { return tokentest.Now }}
+			cookies := gateway.Cookies{Secure: secure, IdleTimeout: idleTimeout, Now: func() time.Time { return tokentest.Now }}
 			w := httptest.NewRecorder()
 
 			// when

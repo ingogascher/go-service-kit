@@ -45,6 +45,32 @@ Go-Repo mit der Version aus `go.mod`, sonst mit `@vX.Y.Z`).
   Kleinschreibung), ist 400 `{"error": "invalid_request"}`; nichts ändert sich, ein Login zählt nicht als Fehlversuch.
   Jede Antwort 429 der Login-Bremse (Login, eigenes Passwort) trägt `Retry-After` mit den Sekunden bis zur Freigabe.
 
+## Token hinter dem Gateway
+
+- **Regel:** Das Cookie `access_token` gibt es nur zwischen Browser und Gateway. Dahinter trägt jede Anfrage das Token im
+  Header `Authorization: Bearer <Token>`; kein Service liest oder setzt ein Cookie dafür, auch nicht der Auth-Service.
+  Andere Cookies reicht das Gateway unverändert weiter.
+- **Gateway:** Es nimmt vom Client nur das Cookie; ein `Authorization`-Header des Clients meldet niemanden an und wird durch
+  das Token ersetzt. Ein öffentlicher Weg bekommt kein Token, ausgenommen Erneuern und Logout des Auth-Service: Sie bekommen
+  das aus dem Cookie, auch ein abgelaufenes. Ausnahmen je Weg: *Wege des Gateways*, `WithoutToken`.
+- **Auth-Service:** Login und Erneuern antworten mit `user_id`, `name`, `role`, `access_token` und `expires_in`
+  (Restlaufzeit in Sekunden). Diese Antwort ist intern: Das Gateway setzt daraus das Cookie (HttpOnly, SameSite=Lax, Secure
+  bei https, gilt bis Ablauf + Leerlaufzeit) und gibt dem Browser nur `user_id`, `name` und `role`. Fehlt Token oder Ablauf,
+  antwortet es 502, beim stillen Erneuern 503, und das Cookie bleibt. Es löscht das Cookie nach einem Logout und wenn der
+  Erneuern-Weg mit 401 antwortet.
+- **Services:** `tokencheck.Register` und `RequireRoles` nehmen das Token nur aus dem Bearer-Header; steht es nur im Cookie,
+  ist die Antwort 401.
+- **Aufruf ohne Browser** (im Netz des Projekts oder an einem Dev-Port, am Gateway vorbei):
+
+```sh
+TOKEN=$(curl -s http://auth-service:8080/auth/login -H 'Content-Type: application/json' \
+  -d '{"name": "anna", "password": "…"}' | jq -r .access_token)
+curl http://<service>:8080/<weg> -H "Authorization: Bearer $TOKEN"
+```
+
+  In Tests setzt `tokencheck.SetBearer(r, token)` den Header einer Anfrage an einen Service; eine Anfrage an das Gateway
+  trägt das Token im Cookie `gateway.CookieName`.
+
 ## Erweiterungspunkte
 
 Jeder Punkt hat eine Vorgabe; ein Fehler in der Angabe hält die Komponente beim Start an, die Meldung nennt die Stelle.
@@ -99,9 +125,13 @@ Meldung nennt den Weg und die Einstellung.
   Inhalt geht gestreamt weiter, also liest der Ziel-Service genauso lange: ein Service mit `server.New` (15 s) verlängert
   dafür im Handler des Wegs seine eigene Frist (`http.NewResponseController(w).SetReadDeadline(…)`), sonst bricht er ab
   und das Gateway antwortet 502.
-- **`Authorization` durchreichen** (`PassAuthorization: true`, **Vorgabe:** aus — das Gateway entfernt den Header):
+- **Kein Token für das Ziel** (`WithoutToken: true`, **Vorgabe:** aus — das Ziel bekommt das Token im Bearer-Header):
+  Anmeldung und Weg-Rollen prüft das Gateway trotzdem. Für Wege zu einer Oberfläche, deren Code das Projekt nicht ändert
+  (z. B. Grafana): Sie braucht das Token nicht und könnte es als eigenes deuten.
+- **`Authorization` durchreichen** (`PassAuthorization: true`, **Vorgabe:** aus — das Gateway ersetzt oder entfernt den Header):
   der `Authorization`-Header des Clients erreicht den Service (z. B. die Basic-Anmeldung der RabbitMQ-Oberfläche);
-  das Token des Gateways bleibt im Cookie.
+  das Token des Gateways bekommt er nicht, auch ohne `WithoutToken`. Schickt der Client keinen Header, bekommt der Service
+  keinen.
 - **Event-Streams** (`text/event-stream`): das Gateway reicht jede Zeile sofort weiter; der Stream bleibt offen über
   Lesezeit und Leerlauf hinaus. Stoppt das Gateway, enden durchgereichte Event-Streams sofort (der Client bekommt ein
   vollständiges Ende und verbindet neu); hängt das Weiterreichen an einem Client, der nichts mehr abnimmt, bricht es

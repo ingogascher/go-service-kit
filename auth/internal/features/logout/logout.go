@@ -1,6 +1,6 @@
-// Package logout ends the session of the token (also an expired one) and clears the cookie. Every logout gets the
+// Package logout ends the session of the token (also an expired one). Every logout gets the
 // same answer; a token that is not signed by a key of the service ends nothing. If the session cannot be ended
-// (database unreachable), the answer is 503 and the cookie stays: the client must not believe it is signed out.
+// (database unreachable), the answer is 503: the client must not believe it is signed out.
 package logout
 
 import (
@@ -20,7 +20,6 @@ import (
 type Handler struct {
 	Users    *users.Store
 	Verifier *tokencheck.Verifier
-	Cookies  tokencheck.Cookies
 	Logger   *slog.Logger
 }
 
@@ -37,6 +36,5 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			web.Event(ctx, h.Logger, "auth.logout", id.UserID, web.ResultSuccess)
 		}
 	}
-	h.Cookies.Clear(w)
 	w.WriteHeader(http.StatusNoContent)
 }
