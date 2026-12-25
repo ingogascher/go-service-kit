@@ -59,7 +59,7 @@ func sessionCases() []sessionCase {
 		{name: "login, 200 without token", method: post, path: loginPath, answer: withoutToken, wantStatus: 502, wantCookie: cookieKept},
 		{name: "login, 401", method: post, path: loginPath, answer: refusal, wantStatus: 401, wantBody: refused, wantCookie: cookieKept},
 		{name: "refresh with expired token, 200 with token", method: post, path: refreshPath, expired: true, answer: withToken, wantStatus: 200, wantBody: identity, wantCookie: cookieSet},
-		{name: "refresh, 401", method: post, path: refreshPath, answer: refusal, wantStatus: 401, wantBody: refused, wantCookie: cookieCleared},
+		{name: "refresh on https, 401", method: post, path: refreshPath, projectURL: "https://app.example", answer: refusal, wantStatus: 401, wantBody: refused, wantCookie: cookieCleared},
 		{name: "refresh, 503", method: post, path: refreshPath, answer: failure, wantStatus: 503, wantBody: unavailable, wantCookie: cookieKept},
 		{name: "refresh, unreachable", method: post, path: refreshPath, authDown: true, wantStatus: 502, wantCookie: cookieKept},
 		{name: "logout with expired token, 204", method: post, path: logoutPath, expired: true, answer: done, wantStatus: 204, wantCookie: cookieCleared},
@@ -85,7 +85,7 @@ func (tc sessionCase) request() (*http.Request, string) {
 	return r, token
 }
 
-// 056 TC-004 — the gateway makes the token cookie out of the answer of the auth service and never shows the token to
+// 056 TC-004 (ersetzt 006 TC-066, die Zeilen zum Cookie) — the gateway makes the token cookie out of the answer of the auth service and never shows the token to
 // the browser; renewal and logout get the token of the cookie as bearer token (S-007, S-008, S-009).
 func TestTC056_004_CookieFromTheAnswerOfTheAuthService(t *testing.T) {
 	for _, tc := range sessionCases() {
@@ -150,8 +150,8 @@ func checkBrowserCookie(t *testing.T, w *httptest.ResponseRecorder, want, projec
 		t.Errorf("no cookie in the answer, want it %s", want)
 		return
 	}
-	if !c.HttpOnly || c.SameSite != http.SameSiteLaxMode || c.Secure != strings.HasPrefix(projectURL, "https:") {
-		t.Errorf("cookie HttpOnly %v, SameSite %v, Secure %v", c.HttpOnly, c.SameSite, c.Secure)
+	if c.Path != "/" || !c.HttpOnly || c.SameSite != http.SameSiteLaxMode || c.Secure != strings.HasPrefix(projectURL, "https:") {
+		t.Errorf("cookie Path %q, HttpOnly %v, SameSite %v, Secure %v", c.Path, c.HttpOnly, c.SameSite, c.Secure)
 	}
 	if want == cookieCleared {
 		if c.Value != "" || c.MaxAge >= 0 {
@@ -159,8 +159,9 @@ func checkBrowserCookie(t *testing.T, w *httptest.ResponseRecorder, want, projec
 		}
 		return
 	}
-	if lasts := int((tokentest.TokenTTL + 60*time.Minute).Seconds()); c.Value != support.T2 || c.MaxAge != lasts {
-		t.Errorf("cookie with the new token %v, max-age %d, want true and %d", c.Value == support.T2, c.MaxAge, lasts)
+	lasts := tokentest.TokenTTL + 60*time.Minute
+	if c.Value != support.T2 || c.MaxAge != int(lasts.Seconds()) || !c.Expires.Equal(tokentest.Now.Add(lasts)) {
+		t.Errorf("cookie with the new token %v, max-age %d, expires %v, want the new token for %v", c.Value == support.T2, c.MaxAge, c.Expires, lasts)
 	}
 }
 

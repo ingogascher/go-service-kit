@@ -37,6 +37,7 @@ var MoreRoutes = []gateway.Route{
 	{Method: http.MethodPost, Path: "/upload/", Upstream: UpstreamA, MaxBodyBytes: new(int64(101 << 20))},
 	{Method: http.MethodPost, Path: "/langsam/", Upstream: UpstreamA, ReadTimeout: new(5 * time.Minute)},
 	{Method: http.MethodGet, Path: "/rabbit/", Upstream: "service-b", PassAuthorization: true},
+	{Method: http.MethodGet, Path: "/grafana/", Upstream: "service-b", WithoutToken: true},
 }
 `
 
@@ -74,11 +75,12 @@ func edgeCount(cs []chart, from, to string) int {
 	return n
 }
 
-// 018 TC-010 — the overview of the gateway names per route the access (public, token, roles or a gap) and its
+// 018 TC-010, 056 TC-010 — the overview of the gateway names per route the access (public, token, roles or a gap) and its
 // exceptions; the data flows of the umbrella show gateway → each target once (S-017).
 func TestTC018_010_GatewayOverviewAccessPerRoute(t *testing.T) {
 	// given: the umbrella fixture; its gateway with routes public, signed-in, roles admin and editor (constants, a
-	// package variable, a function call), a prefix route, own limit 101 MiB, own read timeout 5 min, Authorization
+	// package variable, a function call), a prefix route, own limit 101 MiB, own read timeout 5 min, Authorization,
+	// one without token for its target
 	root := umbrella(t)
 	gw := root + "/modules/gateway"
 	write(t, gw, "internal/gateway/more_routes.go", gatewayRouteVariants)
@@ -109,6 +111,7 @@ func TestTC018_010_GatewayOverviewAccessPerRoute(t *testing.T) {
 		{"/upload/", "Grenze"},
 		{"/langsam/", "Lesezeit"},
 		{"/rabbit/", "Authorization"},
+		{"/grafana/", "kein Token für das Ziel"}, // 056 TC-010
 	}
 	for _, e := range exceptions {
 		if with := rowsWith(rows, e.word); len(with) != 1 || !strings.Contains(with[0], e.path) {

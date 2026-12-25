@@ -144,7 +144,7 @@ func TestTC018_001_RouteRolesDecide(t *testing.T) {
 			if w.Code != tc.wantStatus {
 				t.Fatalf("status %d, want %d", w.Code, tc.wantStatus)
 			}
-			if tc.wantReached && (len(got) != 1 || got[0].Cookie != token) {
+			if tc.wantReached && (len(got) != 1 || got[0].Token != token) {
 				t.Fatalf("service got %d requests (%v), want one with the token", len(got), got)
 			}
 			if !tc.wantReached && len(got) != 0 {

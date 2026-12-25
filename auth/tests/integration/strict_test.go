@@ -111,9 +111,9 @@ func TestTC015_002_LoginWithUnknownFieldDoesNotCount(t *testing.T) {
 
 	// then
 	for i, r := range refused {
-		if r.Code != http.StatusBadRequest || !maps.Equal(support.Body(t, r), invalidRequest) || support.TokenCookie(r) != nil {
+		if r.Code != http.StatusBadRequest || !maps.Equal(support.Body(t, r), invalidRequest) || len(r.Header().Values("Set-Cookie")) != 0 {
 			t.Errorf("login %d with extra field: %d %s (cookie %v), want 400 exactly %v without cookie",
-				i+1, r.Code, r.Body.String(), support.TokenCookie(r) != nil, invalidRequest)
+				i+1, r.Code, r.Body.String(), len(r.Header().Values("Set-Cookie")) != 0, invalidRequest)
 		}
 	}
 	if w.Code != http.StatusOK {

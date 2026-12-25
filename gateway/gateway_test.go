@@ -58,7 +58,7 @@ func TestTokenOnlyFromCookieAndPassedOn(t *testing.T) {
 			}
 			got := s.Service.Requests()
 			if tc.wantStatus == http.StatusOK {
-				if len(got) != 1 || got[0].Cookie != support.StandardToken {
+				if len(got) != 1 || got[0].Token != support.StandardToken {
 					t.Fatalf("service got %+v, want one request with the standard token", got)
 				}
 			} else if len(got) != 0 {
@@ -152,7 +152,7 @@ func checkRenewed(t *testing.T, w *httptest.ResponseRecorder, got []support.Reco
 	if minEnd := support.T2Exp.Add(60 * time.Minute); c.Expires.Before(minEnd) && c.MaxAge < int(minEnd.Sub(tokentest.Now).Seconds()) {
 		t.Fatalf("cookie ends %v / max-age %d, want at least %v", c.Expires, c.MaxAge, minEnd)
 	}
-	if len(got) != 1 || got[0].Cookie != support.T2 {
+	if len(got) != 1 || got[0].Token != support.T2 {
 		t.Fatalf("service got %+v, want T2", got)
 	}
 	for name, values := range got[0].Header {

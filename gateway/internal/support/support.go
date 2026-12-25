@@ -68,8 +68,7 @@ type Recorded struct {
 	Path   string
 	Header http.Header
 	Body   []byte
-	// Cookie is the token of the browser's cookie as it reached the fake (Authorization: Bearer), "" if none.
-	Cookie string
+	Token  string // the bearer token, "" if none
 }
 
 type recorder struct {
@@ -80,7 +79,7 @@ type recorder struct {
 func (r *recorder) record(req *http.Request) Recorded {
 	body, _ := io.ReadAll(req.Body)
 	rec := Recorded{Method: req.Method, URI: req.RequestURI, Path: req.URL.Path, Header: req.Header.Clone(), Body: body}
-	rec.Cookie, _ = tokencheck.TokenFromRequest(req)
+	rec.Token, _ = tokencheck.TokenFromRequest(req)
 	r.mu.Lock()
 	r.requests = append(r.requests, rec)
 	r.mu.Unlock()

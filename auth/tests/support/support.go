@@ -20,7 +20,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/ingogascher/go-service-kit/gateway"
 	"github.com/ingogascher/go-service-kit/observability"
 	"github.com/ingogascher/go-service-kit/tokencheck"
 	"github.com/ingogascher/go-service-kit/tokencheck/tokentest"
@@ -272,16 +271,6 @@ func (a *App) Login(name, secret, from string) *httptest.ResponseRecorder {
 // Refresh renews with the token.
 func (a *App) Refresh(token string) *httptest.ResponseRecorder {
 	return a.Do(http.MethodPost, "/auth/refresh", nil, token, "")
-}
-
-// TokenCookie is the token cookie of a response, nil if none (the auth service never sets it).
-func TokenCookie(w *httptest.ResponseRecorder) *http.Cookie {
-	for _, c := range w.Result().Cookies() {
-		if c.Name == gateway.CookieName {
-			return c
-		}
-	}
-	return nil
 }
 
 // IssuedToken is the token a login or renewal answers with, "" if none.

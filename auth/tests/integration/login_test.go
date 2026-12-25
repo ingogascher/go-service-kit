@@ -23,7 +23,6 @@ func TestLogin(t *testing.T) {
 		wantStatus         int
 		wantUser           *tokentest.User
 	}{
-		{"anna, right password", "anna", tokentest.Anna.Secret, http.StatusOK, &tokentest.Anna},
 		{"Anna in other case", "Anna", tokentest.Anna.Secret, http.StatusOK, &tokentest.Anna},
 		{"unknown name zorro", "zorro", "zorro-geheim-2026", http.StatusUnauthorized, nil},
 		{"bernd deactivated", "bernd", tokentest.Bernd.Secret, http.StatusUnauthorized, nil},

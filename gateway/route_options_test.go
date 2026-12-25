@@ -111,7 +111,7 @@ func TestTC018_003_RoleAfterRenewal(t *testing.T) {
 				t.Fatalf("status %d, want %d", w.Code, tc.wantStatus)
 			}
 			got := s.Service.Requests()
-			if tc.wantReached && (len(got) != 1 || got[0].Cookie != renewed) {
+			if tc.wantReached && (len(got) != 1 || got[0].Token != renewed) {
 				t.Fatalf("service got %v, want one request with the new token", got)
 			}
 			if !tc.wantReached && len(got) != 0 {
