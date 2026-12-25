@@ -82,17 +82,22 @@ func operationOf(sql string) string {
 	return "QUERY"
 }
 
-// literal is a value in the text of a statement: a quoted string or a number, but not the number of a parameter ($1).
-var literal = regexp.MustCompile(`'(?:[^']|'')*'|\$?\b\d+(?:\.\d+)?\b`)
+// token is a part of a statement that has to be read as a whole: a string (E'…' with \' in it, '…'), a quoted identifier,
+// a comment, a parameter ($1) or a number.
+var token = regexp.MustCompile(`(?s)\b[eE]'(?:[^'\\]|''|\\.)*'|'(?:[^']|'')*'|"(?:[^"]|"")*"|--[^\n]*|/\*.*?\*/|\$?\b\d\w*(?:\.\d\w*)?\b`)
 
-// textOf is the text of a statement with ? instead of its values. It is "" when a quotation mark or dollar quoting is
-// left over: the values in it are then not known for sure.
+// textOf is the text of a statement without comments and with ? instead of its values. It is "" when a single quotation
+// mark or dollar quoting is left over: the values in it are then not known for sure.
 func textOf(sql string) string {
-	text := literal.ReplaceAllStringFunc(sql, func(value string) string {
-		if strings.HasPrefix(value, "$") {
-			return value
+	text := token.ReplaceAllStringFunc(sql, func(part string) string {
+		switch part[0] {
+		case '"', '$':
+			return part
+		case '-', '/':
+			return ""
+		default:
+			return "?"
 		}
-		return "?"
 	})
 	if strings.Contains(text, "'") || dollarQuote.MatchString(text) {
 		return ""

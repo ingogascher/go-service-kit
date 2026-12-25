@@ -14,7 +14,10 @@ func TestTC057_011_QueryTextWithoutValues(t *testing.T) {
 		{"parameter", "SELECT id FROM users WHERE name = $1", "SELECT id FROM users WHERE name = $1"},
 		{"values in the text", "SELECT sha256 FROM t1 WHERE name = 'o''brien' AND age > 42 AND rate < 1.5 LIMIT 10",
 			"SELECT sha256 FROM t1 WHERE name = ? AND age > ? AND rate < ? LIMIT ?"},
-		{"open quotation mark", `SELECT E'it\'s geheim'`, ""},
+		{"escaped quotation marks", `SELECT 1e10 WHERE a = E'x\'geheim1' AND b = E'y\'geheim2'`, "SELECT ? WHERE a = ? AND b = ?"},
+		{"comments", "SELECT id -- don't\nFROM k /* it's 'geheim' */ WHERE name = 'geheim' -- isn't", "SELECT id \nFROM k  WHERE name = ? "},
+		{"quoted identifier", `SELECT "user"."id2" FROM "user" WHERE n = 'geheim'`, `SELECT "user"."id2" FROM "user" WHERE n = ?`},
+		{"open quotation mark", "SELECT 'geheim", ""},
 		{"dollar quoting", "SELECT $$geheim$$", ""},
 		{"dollar quoting with a tag", "SELECT $a$geheim$a$", ""},
 	}

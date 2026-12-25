@@ -182,7 +182,7 @@ gewöhnlichen `*pgxpool.Pool`; der Auth-Service nutzt denselben Baustein.
 - **Gescheitert:** Der Eintrag ist als Fehler markiert, `error.type` nennt den SQLSTATE (dann auch
   `db.response.status_code`) oder, ohne Antwort von Postgres, die Art des Fehlers. Ausnahme: Ein `CopyFrom`, dessen Zieltabelle
   Postgres nicht kennt, erscheint nicht (pgx meldet sein Ende nicht).
-- **Text der Abfrage** (`db.query.text`): mit Platzhaltern, Parameter bleiben `$1`, Texte und Zahlen darin werden `?`. Bleibt danach ein
+- **Text der Abfrage** (`db.query.text`): mit Platzhaltern, Parameter bleiben `$1`, Texte und Zahlen darin werden `?`, Kommentare fallen weg. Bleibt danach ein
   Anführungszeichen oder `$$` übrig, fehlt der Text. Batch und `CopyFrom` tragen keinen.
 - **Keine Werte:** Parameter und Fehlermeldung (Postgres nennt darin Werte) stehen nicht im Eintrag.
 
