@@ -54,7 +54,7 @@ type Gateway struct {
 	verifier *tokencheck.Verifier
 	client   *http.Client
 	clients  clientaddr.Resolver
-	cookies  Cookies
+	cookies  cookies
 	proxies  map[string]*httputil.ReverseProxy
 	routes   []Route
 }
@@ -76,7 +76,7 @@ func New(cfg Config, routes []Route, logger *slog.Logger) (*Gateway, error) {
 		verifier: tokencheck.NewVerifier(jwks, tokencheck.Config{Issuer: cfg.Issuer, Roles: cfg.Roles, RefreshInterval: cfg.KeyRefreshInterval, Now: cfg.Now}),
 		client:   client,
 		clients:  clientaddr.Resolver{TrustedProxies: cfg.TrustedProxies},
-		cookies:  Cookies{Secure: cfg.ProjectURL.Scheme == "https", IdleTimeout: cfg.IdleTimeout, Now: cfg.Now},
+		cookies:  cookies{secure: cfg.ProjectURL.Scheme == "https", idleTimeout: cfg.IdleTimeout, now: cfg.Now},
 		proxies:  map[string]*httputil.ReverseProxy{},
 		routes:   routes,
 	}

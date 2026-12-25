@@ -207,8 +207,8 @@ func (g *Gateway) reverseProxy(target *url.URL) *httputil.ReverseProxy {
 }
 
 // upstreamFailed answers a forward that ended without an answer of the service: 413 if the body went over the limit of
-// its route, 400 if the client did not deliver it (too slow, broken), else 502 (also a login or renewal without token). A client that has left gets none: the
-// status 499 stands only in the log line and the span.
+// its route, 400 if the client did not deliver it (too slow, broken), else 502 (also a login or renewal without token).
+// A client that has left gets none: the status 499 stands only in the log line and the span.
 func (g *Gateway) upstreamFailed(w http.ResponseWriter, r *http.Request, err error) {
 	if body, ok := r.Body.(*requestBody); ok {
 		switch {

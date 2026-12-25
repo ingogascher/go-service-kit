@@ -10,35 +10,30 @@ import (
 // reads, sets or gets it; behind the gateway the token is a bearer token.
 const CookieName = "access_token"
 
-// Cookies sets and clears the token cookie in the header of an answer — the one place that knows its attributes: Path /,
+// cookies sets and clears the token cookie in the header of an answer — the one place that knows its attributes: Path /,
 // HttpOnly, SameSite=Lax, Secure on https (Secure follows the project address: a dev stack on http://localhost would
 // otherwise lose the cookie). It lasts until the token's expiry plus the idle timeout, so the gateway can still renew an
 // expired token.
-type Cookies struct {
-	Secure      bool
-	IdleTimeout time.Duration
-	// Now is the clock (default time.Now).
-	Now func() time.Time
+type cookies struct {
+	secure      bool
+	idleTimeout time.Duration
+	now         func() time.Time
 }
 
-// Set puts the token into the cookie; expiresAt is the token's expiry.
-func (c Cookies) Set(h http.Header, token string, expiresAt time.Time) {
-	now := time.Now
-	if c.Now != nil {
-		now = c.Now
-	}
-	end := expiresAt.Add(c.IdleTimeout)
+// set puts the token into the cookie; expiresAt is the token's expiry.
+func (c cookies) set(h http.Header, token string, expiresAt time.Time) {
+	end := expiresAt.Add(c.idleTimeout)
 	cookie := http.Cookie{ //nolint:gosec // G124: HttpOnly and SameSite are set; Secure follows the project address (https)
-		Name: CookieName, Value: token, Path: "/", Expires: end, MaxAge: int(end.Sub(now()).Seconds()),
-		HttpOnly: true, Secure: c.Secure, SameSite: http.SameSiteLaxMode,
+		Name: CookieName, Value: token, Path: "/", Expires: end, MaxAge: int(end.Sub(c.now()).Seconds()),
+		HttpOnly: true, Secure: c.secure, SameSite: http.SameSiteLaxMode,
 	}
 	h.Add("Set-Cookie", cookie.String())
 }
 
-// Clear deletes the cookie (same attributes, Max-Age -1).
-func (c Cookies) Clear(h http.Header) {
-	cookie := http.Cookie{ //nolint:gosec // G124: as in Set
-		Name: CookieName, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: c.Secure, SameSite: http.SameSiteLaxMode,
+// clear deletes the cookie (same attributes, Max-Age -1).
+func (c cookies) clear(h http.Header) {
+	cookie := http.Cookie{ //nolint:gosec // G124: as in set
+		Name: CookieName, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: c.secure, SameSite: http.SameSiteLaxMode,
 	}
 	h.Add("Set-Cookie", cookie.String())
 }

@@ -336,7 +336,7 @@ type gatewayRoute struct {
 	public                 bool
 	roles                  []tokencheck.Role // nil: every role of the role set
 	rolesUnread            bool              // the roles are set, but the overview cannot read them
-	exceptions             []string          // own settings of the route: prefix, limit, read timeout, Authorization
+	exceptions             []string          // own settings of the route: prefix, limit, read timeout, Authorization, token
 }
 
 // gatewayRoutes are the entries of the route list ([]Route{…} of a struct with Method, Path, Upstream, Public, or
@@ -464,6 +464,9 @@ func gatewayRouteOf(entry *ast.CompositeLit, fields []string, consts map[string]
 	}
 	if isTrue(values["PassAuthorization"]) {
 		r.exceptions = append(r.exceptions, "Authorization durchgereicht")
+	}
+	if isTrue(values["WithoutToken"]) {
+		r.exceptions = append(r.exceptions, "kein Token für das Ziel")
 	}
 	return r
 }

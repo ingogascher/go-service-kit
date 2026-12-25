@@ -14,9 +14,12 @@ Sitzungen gelten weiter.
 - Der Auth-Service setzt und löscht kein Cookie mehr, das tut das Gateway.
 - Gateway: neue Einstellung `Route.WithoutToken` — das Ziel bekommt kein Token, Anmeldung und Weg-Rollen gelten weiter. Ein Weg
   mit `PassAuthorization` gibt das Token nie weiter.
-- Code: `tokencheck.CookieName` und `tokencheck.Cookies` heißen `gateway.CookieName` und `gateway.Cookies` (`Set` und `Clear`
-  nehmen den `http.Header` der Antwort); `tokencheck.AddCookie` entfällt, neu ist `tokencheck.SetBearer`. Neu sind auch
-  `tokencheck.TokenBody` und `NewTokenBody`, die Antwort von Login und Erneuern.
+- Die Übersicht des Gateways nennt bei einem Weg mit `WithoutToken: true` die Ausnahme „kein Token für das Ziel“.
+- Code: `tokencheck.CookieName` heißt `gateway.CookieName`; `tokencheck.Cookies` entfällt, das Cookie setzt und löscht nur das
+  Gateway. `tokencheck.AddCookie` entfällt, neu ist `tokencheck.SetBearer`. Neu sind auch `tokencheck.TokenBody` und
+  `NewTokenBody`, die Antwort von Login und Erneuern.
+- Tests mit Broker: `messagingtest.Broker.Setup` löscht seine Queues am Testende (bisher blieben sie liegen und füllten den
+  Speicher des Brokers). Neu exportiert: `rabbitmqsetup.ConsumerQueues`, die Queues eines Empfängers für ein Event.
 - Der Auth-Service liest `PROJECT_URL` nicht mehr; sie diente nur dem Cookie. Das Gateway braucht sie weiter.
 
 - **Migrationen:** keine.

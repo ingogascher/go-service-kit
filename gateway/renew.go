@@ -32,7 +32,7 @@ func (g *Gateway) renew(w http.ResponseWriter, r *http.Request, old string) (str
 		jsonhttp.Error(w, http.StatusUnauthorized, "unauthorized")
 		return "", tokencheck.Identity{}, false
 	}
-	g.cookies.Set(w.Header(), token, id.ExpiresAt)
+	g.cookies.set(w.Header(), token, id.ExpiresAt)
 	return token, id, true
 }
 

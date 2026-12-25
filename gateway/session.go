@@ -54,7 +54,7 @@ func (g *Gateway) serviceAnswered(res *http.Response) error {
 	succeeded := res.StatusCode >= 200 && res.StatusCode < 300
 	switch {
 	case path == refreshPath && res.StatusCode == http.StatusUnauthorized, path == logoutPath && succeeded:
-		g.cookies.Clear(res.Header)
+		g.cookies.clear(res.Header)
 	case path != "" && succeeded:
 		if err := g.tokenIntoCookie(res); err != nil {
 			return err
@@ -77,7 +77,7 @@ func (g *Gateway) tokenIntoCookie(res *http.Response) error {
 	}
 	res.Body, res.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
 	res.Header.Set("Content-Length", strconv.Itoa(len(body)))
-	g.cookies.Set(res.Header, answer.AccessToken, g.cfg.Now().Add(time.Duration(answer.ExpiresIn)*time.Second))
+	g.cookies.set(res.Header, answer.AccessToken, g.cfg.Now().Add(time.Duration(answer.ExpiresIn)*time.Second))
 	return nil
 }
 
