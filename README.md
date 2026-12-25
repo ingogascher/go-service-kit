@@ -179,7 +179,9 @@ gewöhnlichen `*pgxpool.Pool`; der Auth-Service nutzt denselben Baustein.
   Kontext der Anfrage bzw. des Handlers durchreichen. Ein Aufruf ohne Anfrage steht in einem eigenen Trace ohne Eltern.
 - **Attribute:** `db.system.name` (`postgresql`), `db.namespace`, `server.address`, `server.port`, `db.operation.name` (`SELECT`,
   `INSERT`, `BATCH`, `COPY`, `CONNECT` …). Der Name des Eintrags ist Operation und Datenbank (`SELECT auth`).
-- **Gescheitert:** Der Eintrag ist als Fehler markiert, `error.type` und `db.response.status_code` nennen den SQLSTATE.
+- **Gescheitert:** Der Eintrag ist als Fehler markiert, `error.type` nennt den SQLSTATE (dann auch
+  `db.response.status_code`) oder, ohne Antwort von Postgres, die Art des Fehlers. Ausnahme: Ein `CopyFrom`, dessen Zieltabelle
+  Postgres nicht kennt, erscheint nicht (pgx meldet sein Ende nicht).
 - **Keine Werte:** Text der Abfrage, Parameter und Fehlermeldung (Postgres nennt darin Werte) stehen nicht im Eintrag.
 
 ### Events im Trace (`messaging`)
