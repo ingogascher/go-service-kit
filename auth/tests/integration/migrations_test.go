@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ingogascher/go-service-kit/auth/internal/shared/db"
+	"github.com/ingogascher/go-service-kit/postgres"
 )
 
 // projectFiles are the project migrations of a fixture under testdata/ (nil: none).
@@ -26,7 +27,7 @@ func projectFiles(dir string) fs.FS {
 // emptyDatabase is the disposable database without any table.
 func emptyDatabase(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	pool, err := db.Open(context.Background(), os.Getenv("TEST_DATABASE_URL"))
+	pool, err := postgres.Open(context.Background(), os.Getenv("TEST_DATABASE_URL"))
 	if err != nil {
 		t.Fatalf("given: %v", err)
 	}

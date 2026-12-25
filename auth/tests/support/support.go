@@ -21,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ingogascher/go-service-kit/observability"
+	"github.com/ingogascher/go-service-kit/postgres"
 	"github.com/ingogascher/go-service-kit/tokencheck"
 	"github.com/ingogascher/go-service-kit/tokencheck/tokentest"
 
@@ -65,7 +66,7 @@ func databaseURL(t *testing.T) string {
 func ResetDatabase(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	ctx := context.Background()
-	pool, err := db.Open(ctx, databaseURL(t))
+	pool, err := postgres.Open(ctx, databaseURL(t))
 	if err != nil {
 		t.Fatalf("given: %v", err)
 	}

@@ -1,4 +1,4 @@
-// Package db opens the database of the auth service and applies migrations: numbered SQL files (NNNN_name.sql), each
+// Package db applies the migrations of the auth service: numbered SQL files (NNNN_name.sql), each
 // applied once in its own transaction and recorded in the bookkeeping table of its set. The module's migrations are
 // embedded in the binary; a project adds its own as a second set with its own bookkeeping. An applied file never
 // changes; a change is a new file.
@@ -41,19 +41,6 @@ func Module() Set {
 // Project is the set of the project's own migrations.
 func Project(files fs.FS) Set {
 	return Set{Name: "project", Table: ProjectTable, Files: files}
-}
-
-// Open connects to the database.
-func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
-	pool, err := pgxpool.New(ctx, url)
-	if err != nil {
-		return nil, fmt.Errorf("database: %w", err)
-	}
-	if err := pool.Ping(ctx); err != nil {
-		pool.Close()
-		return nil, fmt.Errorf("database: %w", err)
-	}
-	return pool, nil
 }
 
 // Migrate applies every migration of the module that is not applied yet, in the order of its number.

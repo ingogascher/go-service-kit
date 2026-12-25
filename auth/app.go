@@ -22,6 +22,7 @@ import (
 	"github.com/ingogascher/go-service-kit/jsonhttp"
 	"github.com/ingogascher/go-service-kit/messaging"
 	"github.com/ingogascher/go-service-kit/observability"
+	"github.com/ingogascher/go-service-kit/postgres"
 	"github.com/ingogascher/go-service-kit/server"
 	"github.com/ingogascher/go-service-kit/tokencheck"
 
@@ -69,7 +70,7 @@ func New(ctx context.Context, getenv func(string) string, logger *slog.Logger, o
 	if hasher == nil {
 		hasher = passwords.NewArgon2id()
 	}
-	pool, err := db.Open(ctx, cfg.databaseURL)
+	pool, err := postgres.Open(ctx, cfg.databaseURL)
 	if err != nil {
 		return nil, err
 	}
@@ -257,7 +258,7 @@ func Migrate(ctx context.Context, getenv func(string) string, out io.Writer, opt
 	if databaseURL == "" {
 		return errors.New("DATABASE_URL is required")
 	}
-	pool, err := db.Open(ctx, databaseURL)
+	pool, err := postgres.Open(ctx, databaseURL)
 	if err != nil {
 		return err
 	}
