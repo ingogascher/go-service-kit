@@ -84,16 +84,16 @@ func TestTC012_014_PublicRouteWithoutTokenCheck(t *testing.T) {
 	cases := []struct {
 		name       string
 		path       string
-		cookie     string
+		token      string
 		wantStatus int
 	}{
-		{"GET /a, no cookie", "/a", "", http.StatusOK},
+		{"GET /a, no token", "/a", "", http.StatusOK},
 		{"GET /a, token signed with KX", "/a", tokentest.Sign(tokentest.KX, tokentest.Standard()), http.StatusOK},
-		{"GET /b, no cookie", "/b", "", http.StatusUnauthorized},
+		{"GET /b, no token", "/b", "", http.StatusUnauthorized},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			// given: a service with GET /a public and GET /b for all roles; the cookie of the case
+			// given: a service with GET /a public and GET /b for all roles; the token of the case
 			mux := jsonhttp.NewServeMux()
 			if err := tokencheck.Register(mux, verifierOf(t, nil), []tokencheck.Route{
 				{Pattern: "GET /a", Public: true, Handler: ok},
@@ -104,7 +104,7 @@ func TestTC012_014_PublicRouteWithoutTokenCheck(t *testing.T) {
 			w := httptest.NewRecorder()
 
 			// when: a request to the route
-			mux.ServeHTTP(w, request(http.MethodGet, tc.path, tc.cookie, ""))
+			mux.ServeHTTP(w, request(http.MethodGet, tc.path, tc.token))
 
 			// then
 			if w.Code != tc.wantStatus {
@@ -132,7 +132,7 @@ func TestTC012_017_TokenCheckOnlyWithRolesOfTheSet(t *testing.T) {
 			w := httptest.NewRecorder()
 
 			// when: the token is checked
-			handler.ServeHTTP(w, request(http.MethodGet, "/", token, ""))
+			handler.ServeHTTP(w, request(http.MethodGet, "/", token))
 
 			// then
 			if valid := w.Code == http.StatusOK; valid != tc.wantValid || (!tc.wantValid && w.Code != http.StatusUnauthorized) {
@@ -146,7 +146,7 @@ func TestTC012_017_TokenCheckOnlyWithRolesOfTheSet(t *testing.T) {
 func TestTC012_025_OwnClaimsOnlyFromTheVerifiedToken(t *testing.T) {
 	// given: the standard token with tenant nord; the request also carries the header X-Tenant: sued
 	v := verifierOf(t, nil)
-	r := request(http.MethodGet, "/", tokentest.Sign(tokentest.K1, tokentest.Standard().With("tenant", "nord")), "")
+	r := request(http.MethodGet, "/", tokentest.Sign(tokentest.K1, tokentest.Standard().With("tenant", "nord")))
 	r.Header.Set("X-Tenant", "sued")
 	var tenant any
 	handler := tokencheck.RequireRoles(v, tokencheck.AllRoles...)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {

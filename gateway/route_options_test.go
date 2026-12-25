@@ -237,26 +237,37 @@ func TestTC018_007_BodyLimitPerRoute(t *testing.T) {
 	}
 }
 
-// 018 TC-017 — a route can let the Authorization header of the client through; the token stays in the cookie (S-036).
-func TestTC018_017_AuthorizationPerRoute(t *testing.T) {
+// 056 TC-001 (ersetzt 018 TC-017) — a service gets the token only as bearer token, never the token cookie; a route
+// without token and a public one get none, a route that passes Authorization gets the one of the client (S-001 to
+// S-003, S-010).
+func TestTC056_001_WhatTheServiceGets(t *testing.T) {
 	const basic = "Basic dGVzdDp0ZXN0"
+	foreign := "Bearer " + tokentest.Sign(tokentest.K1, tokentest.For(tokentest.Admin, tokentest.AdminSession))
 	cases := []struct {
-		name string
-		path string
-		want string // Authorization the service gets ("": none)
+		name, path, authorization string
+		want                      string // Authorization the service gets ("": none)
 	}{
-		{"/mit/", "/mit/x", basic},
-		{"/ohne/", "/ohne/x", ""},
+		{"signed-in", "/angemeldet/x", "", "Bearer " + support.StandardToken},
+		{"signed-in, client sends a foreign token", "/angemeldet/x", foreign, "Bearer " + support.StandardToken},
+		{"without token, client sends a foreign token", "/ohne/x", foreign, ""},
+		{"passes Authorization, client sends basic", "/durch/x", basic, basic},
+		{"passes Authorization, client sends none", "/durch/x", "", ""},
+		{"public", "/offen/x", "", ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			// given: signed-in routes GET /mit/ (passes Authorization) and GET /ohne/; the standard token in the cookie
+			// given: a route of each kind to the fake service; the standard token in the cookie, next to the cookie theme
 			s := support.NewGateway(t, support.WithRoutes(
-				gateway.Route{Method: http.MethodGet, Path: "/mit/", Upstream: support.UpstreamService, PassAuthorization: true},
-				gateway.Route{Method: http.MethodGet, Path: "/ohne/", Upstream: support.UpstreamService},
+				gateway.Route{Method: http.MethodGet, Path: "/angemeldet/", Upstream: support.UpstreamService},
+				gateway.Route{Method: http.MethodGet, Path: "/ohne/", Upstream: support.UpstreamService, WithoutToken: true},
+				gateway.Route{Method: http.MethodGet, Path: "/durch/", Upstream: support.UpstreamService, PassAuthorization: true},
+				gateway.Route{Method: http.MethodGet, Path: "/offen/", Upstream: support.UpstreamService, Public: true},
 			))
 			r := support.Request(http.MethodGet, tc.path, support.StandardToken, nil)
-			r.Header.Set("Authorization", basic)
+			r.Header.Set("Cookie", r.Header.Get("Cookie")+"; theme=dark")
+			if tc.authorization != "" {
+				r.Header.Set("Authorization", tc.authorization)
+			}
 
 			// when
 			s.Do(r)
@@ -266,11 +277,11 @@ func TestTC018_017_AuthorizationPerRoute(t *testing.T) {
 			if len(got) != 1 {
 				t.Fatalf("service got %d requests, want one", len(got))
 			}
-			if a := got[0].Header.Values("Authorization"); strings.Join(a, ",") != tc.want {
+			if a := strings.Join(got[0].Header.Values("Authorization"), ","); a != tc.want {
 				t.Errorf("Authorization %q, want %q", a, tc.want)
 			}
-			if got[0].Cookie != support.StandardToken {
-				t.Errorf("cookie %q, want the token", got[0].Cookie)
+			if c := strings.Join(got[0].Header.Values("Cookie"), "; "); c != "theme=dark" {
+				t.Errorf("Cookie %q, want only theme", c)
 			}
 		})
 	}

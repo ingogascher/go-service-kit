@@ -171,7 +171,7 @@ func signingKeyCases() []signingKeyCase {
 			}
 		}},
 		{"current K2, previous K1, login", k2WithK1, func(t *testing.T, a *support.App, _ string) {
-			checkSignedWith(t, support.TokenCookie(a.Login("anna", tokentest.Anna.Secret, "")).Value, tokentest.K2)
+			checkSignedWith(t, support.IssuedToken(a.Login("anna", tokentest.Anna.Secret, "")), tokentest.K2)
 		}},
 		{"current K2, previous K1, public keys", k2WithK1, func(t *testing.T, a *support.App, _ string) {
 			if keys := jwksKeys(t, a); len(keys) != 2 || keys["k1"] != x(tokentest.K1) || keys["k2"] != x(tokentest.K2) {
@@ -183,7 +183,7 @@ func signingKeyCases() []signingKeyCase {
 			if w.Code != http.StatusOK {
 				t.Fatalf("refresh %d", w.Code)
 			}
-			checkSignedWith(t, support.TokenCookie(w).Value, tokentest.K2)
+			checkSignedWith(t, support.IssuedToken(w), tokentest.K2)
 		}},
 		{"current K2, no previous, refresh with T1", k2Only, func(t *testing.T, a *support.App, t1 string) {
 			if got := a.Refresh(t1).Code; got != http.StatusUnauthorized {
@@ -208,7 +208,7 @@ func TestSigningKeysRestartAndChange(t *testing.T) {
 			if login.Code != http.StatusOK {
 				t.Fatalf("given: login %d", login.Code)
 			}
-			t1 := support.TokenCookie(login).Value
+			t1 := support.IssuedToken(login)
 
 			// when
 			a, err := start(t, append([]support.Option{support.OnDatabase(first.Pool)}, tc.keys...)...)

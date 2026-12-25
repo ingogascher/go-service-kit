@@ -15,29 +15,24 @@ import (
 	"github.com/ingogascher/go-service-kit/auth/tests/support"
 )
 
-// Login: a session with a protected cookie and the user without token; every failure gives the same answer.
+// Login: a session and the user, regardless of case; every failure gives the same answer. The token of the answer:
+// 056 TC-003 (ersetzt 006 TC-025).
 func TestLogin(t *testing.T) {
 	cases := []struct {
-		name, user, secret, projectURL string
-		wantStatus                     int
-		wantUser                       *tokentest.User
-		wantSecure                     bool
+		name, user, secret string
+		wantStatus         int
+		wantUser           *tokentest.User
 	}{
-		{"anna, right password", "anna", tokentest.Anna.Secret, "", http.StatusOK, &tokentest.Anna, false},
-		{"anna, right password, https", "anna", tokentest.Anna.Secret, "https://app.example", http.StatusOK, &tokentest.Anna, true},
-		{"Anna in other case", "Anna", tokentest.Anna.Secret, "", http.StatusOK, &tokentest.Anna, false},
-		{"unknown name zorro", "zorro", "zorro-geheim-2026", "", http.StatusUnauthorized, nil, false},
-		{"bernd deactivated", "bernd", tokentest.Bernd.Secret, "", http.StatusUnauthorized, nil, false},
-		{"anna, wrong password", "anna", "falsch-falsch-falsch", "", http.StatusUnauthorized, nil, false},
+		{"anna, right password", "anna", tokentest.Anna.Secret, http.StatusOK, &tokentest.Anna},
+		{"Anna in other case", "Anna", tokentest.Anna.Secret, http.StatusOK, &tokentest.Anna},
+		{"unknown name zorro", "zorro", "zorro-geheim-2026", http.StatusUnauthorized, nil},
+		{"bernd deactivated", "bernd", tokentest.Bernd.Secret, http.StatusUnauthorized, nil},
+		{"anna, wrong password", "anna", "falsch-falsch-falsch", http.StatusUnauthorized, nil},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			// given: the standard users; the project address of the case
-			var opts []support.Option
-			if tc.projectURL != "" {
-				opts = append(opts, support.WithEnv("PROJECT_URL", tc.projectURL))
-			}
-			a := support.Start(t, opts...)
+			// given: the standard users
+			a := support.Start(t)
 			zorro := a.Login("zorro", "zorro-geheim-2026", "198.51.100.99")
 
 			// when
@@ -48,9 +43,6 @@ func TestLogin(t *testing.T) {
 				t.Fatalf("status %d, want %d", w.Code, tc.wantStatus)
 			}
 			if tc.wantUser == nil {
-				if support.TokenCookie(w) != nil {
-					t.Fatal("cookie set on a failed login")
-				}
 				if w.Body.String() != zorro.Body.String() || zorro.Code != http.StatusUnauthorized {
 					t.Fatalf("answer %q differs from the one for zorro %q", w.Body.String(), zorro.Body.String())
 				}
@@ -59,10 +51,6 @@ func TestLogin(t *testing.T) {
 			body := support.Body(t, w)
 			if body["user_id"] != tc.wantUser.ID || body["name"] != tc.wantUser.Name || body["role"] != tc.wantUser.Role {
 				t.Fatalf("body %v", body)
-			}
-			token := checkTokenCookie(t, w, tc.wantSecure)
-			if strings.Contains(w.Body.String(), token) {
-				t.Fatal("token in the body")
 			}
 		})
 	}

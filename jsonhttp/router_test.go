@@ -73,7 +73,7 @@ func TestTC015_008_UnnormalizedPathsInTheRouterOfTheServices(t *testing.T) {
 			// given: the router of the module with the notes routes; anna's standard token
 			router, calls := notesRouter(t, tc.withBare)
 			r := httptest.NewRequest(tc.method, tc.path, nil)
-			tokencheck.AddCookie(r, tokentest.Sign(tokentest.K1, tokentest.Standard()))
+			tokencheck.SetBearer(r, tokentest.Sign(tokentest.K1, tokentest.Standard()))
 			w := httptest.NewRecorder()
 
 			// when

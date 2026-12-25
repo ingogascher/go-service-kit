@@ -58,7 +58,8 @@ func findLine(lines []logLine, w wantLine) bool {
 	return false
 }
 
-// Log lines of the auth service name users only by ID and never carry passwords or tokens.
+// 056 TC-003 (ersetzt 006 TC-035) — log lines of the auth service name users only by ID and never carry passwords or
+// tokens; a token stands only once in the body of a login or renewal (S-005, S-006).
 func TestAuthServiceLogLines(t *testing.T) {
 	anna, admin := tokentest.Anna.ID, tokentest.Admin.ID
 	const claraStart = "clara-start-2026"
@@ -146,24 +147,17 @@ func TestAuthServiceLogLines(t *testing.T) {
 	}
 }
 
-// checkNoSecrets: no log line, body or header other than the cookie that sets a token carries a used password or
-// an issued or sent token.
+// checkNoSecrets: no log line, body or header carries a used password or an issued or sent token, except the issued
+// token once in the body of its answer.
 func checkNoSecrets(t *testing.T, logs string, answers []*httptest.ResponseRecorder, secrets []string) {
 	t.Helper()
 	exposed := []string{logs}
 	for _, w := range answers {
-		exposed = append(exposed, w.Body.String())
-		headers := w.Header().Clone()
-		headers.Del("Set-Cookie")
-		for name, values := range headers {
+		issued := support.IssuedToken(w)
+		secrets = append(secrets, issued)
+		exposed = append(exposed, strings.Replace(w.Body.String(), issued, "", 1))
+		for name, values := range w.Header() {
 			exposed = append(exposed, name+": "+strings.Join(values, " "))
-		}
-		for _, c := range w.Result().Cookies() {
-			if c.Name == "access_token" && c.Value != "" {
-				secrets = append(secrets, c.Value)
-			} else {
-				exposed = append(exposed, c.String())
-			}
 		}
 	}
 	// every token of the tests starts with the same header (EdDSA, k1): it stands for any sent or issued token

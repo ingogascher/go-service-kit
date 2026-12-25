@@ -64,7 +64,7 @@ func createInSpan(ctx context.Context, a *support.App, token, name string) *http
 	r := httptest.NewRequestWithContext(ctx, http.MethodPost, "/auth/users", bytes.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
 	otel.GetTextMapPropagator().Inject(ctx, propagation.HeaderCarrier(r.Header))
-	tokencheck.AddCookie(r, token)
+	tokencheck.SetBearer(r, token)
 	r.RemoteAddr = support.DefaultClient + ":50000"
 	w := httptest.NewRecorder()
 	a.Handler.ServeHTTP(w, r)

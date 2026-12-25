@@ -25,6 +25,8 @@ type Route struct {
 	// ReadTimeout is how long head and body of a request of the route may take (nil: the read timeout of the server,
 	// 15 s); positive. The head still has to arrive within the head timeout of the server.
 	ReadTimeout *time.Duration
+	// WithoutToken: the service gets no token, although the gateway checks sign-in and roles as usual.
+	WithoutToken bool
 	// PassAuthorization lets the Authorization header of the client reach the service (default: removed); the token
 	// of the gateway stays in the cookie.
 	PassAuthorization bool

@@ -30,7 +30,7 @@ func streamOver(t *testing.T, address, token string) (bool, <-chan struct{}) {
 	var resp *http.Response
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
 		r, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+address+"/live/events", nil)
-		tokencheck.AddCookie(r, token)
+		tokencheck.SetBearer(r, token)
 		var err error
 		if resp, err = (&http.Client{Transport: &http.Transport{ResponseHeaderTimeout: 5 * time.Second}}).Do(r); err == nil { //nolint:bodyclose // closed by the reading goroutine
 			break

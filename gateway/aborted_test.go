@@ -97,7 +97,7 @@ func TestTC052_001_LogLineAndSpanOfEveryRequest(t *testing.T) {
 			ctx, leave := context.WithCancel(t.Context())
 			defer leave()
 			r := requestTo(ctx, front.URL+tc.path)
-			tokencheck.AddCookie(r, tokenOf(tokencheck.RoleUser))
+			support.AddCookie(r, tokenOf(tokencheck.RoleUser))
 
 			// when: a client sends the request of the case
 			sendAndLeave(t, front.Client(), r, tc.breakOff, reached, leave)

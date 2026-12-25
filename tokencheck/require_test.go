@@ -30,39 +30,44 @@ func guarded(t *testing.T, roles ...tokencheck.Role) (http.Handler, *recorder) {
 	return tokencheck.RequireRoles(v, roles...)(rec), rec
 }
 
-func request(method, target, cookie, bearer string) *http.Request {
+// request is a request with the token as bearer token ("" none).
+func request(method, target, token string) *http.Request {
 	r := httptest.NewRequest(method, target, nil)
-	if cookie != "" {
-		tokencheck.AddCookie(r, cookie)
-	}
-	if bearer != "" {
-		r.Header.Set("Authorization", "Bearer "+bearer)
+	if token != "" {
+		tokencheck.SetBearer(r, token)
 	}
 	return r
 }
 
-// The token comes from the cookie or the Authorization header; two different ones are rejected.
-func TestRequireRolesTakesTokenFromCookieOrHeader(t *testing.T) {
-	std := tokentest.Sign(tokentest.K1, tokentest.Standard())
-	t3 := tokentest.Sign(tokentest.K1, tokentest.For(tokentest.Gast, tokentest.GastSession))
+// 056 TC-005 (ersetzt 006 TC-061) — a service takes the token only from the bearer header, never from a cookie (S-011).
+func TestTC056_005_TokenOnlyFromTheBearerHeader(t *testing.T) {
+	anna := tokentest.Sign(tokentest.K1, tokentest.Standard())
+	admin := tokentest.Sign(tokentest.K1, tokentest.For(tokentest.Admin, tokentest.AdminSession))
 	cases := []struct {
-		name, cookie, header string
-		wantStatus           int
+		name, authorization, cookie string
+		wantStatus                  int
 	}{
-		{"cookie only", std, "", http.StatusOK},
-		{"header only", "", std, http.StatusOK},
-		{"both the same", std, std, http.StatusOK},
-		{"both different", std, t3, http.StatusUnauthorized},
+		{"bearer of anna", "Bearer " + anna, "", http.StatusOK},
+		{"bearer of anna, cookie of admin", "Bearer " + anna, admin, http.StatusOK},
+		{"valid token only in the cookie", "", anna, http.StatusUnauthorized},
+		{"basic", "Basic dGVzdDp0ZXN0", "", http.StatusUnauthorized},
 		{"none", "", "", http.StatusUnauthorized},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			// given: the verifier knows K1; a second valid token T3 of gast
+			// given: a route for every role; the request of the case
 			h, rec := guarded(t, tokencheck.AllRoles...)
+			r := request(http.MethodGet, "/", "")
+			if tc.authorization != "" {
+				r.Header.Set("Authorization", tc.authorization)
+			}
+			if tc.cookie != "" {
+				r.Header.Set("Cookie", "access_token="+tc.cookie)
+			}
 			w := httptest.NewRecorder()
 
 			// when
-			h.ServeHTTP(w, request(http.MethodGet, "/", tc.cookie, tc.header))
+			h.ServeHTTP(w, r)
 
 			// then
 			if w.Code != tc.wantStatus {
@@ -83,19 +88,19 @@ func TestRequireRolesIgnoresIdentityOutsideTheToken(t *testing.T) {
 		build func() *http.Request
 	}{
 		{"headers", func() *http.Request {
-			r := request(http.MethodGet, "/", std, "")
+			r := request(http.MethodGet, "/", std)
 			r.Header.Set("X-User-Id", tokentest.Admin.ID)
 			r.Header.Set("X-User-Role", "admin")
 			return r
 		}},
 		{"query", func() *http.Request {
-			return request(http.MethodGet, "/?user_id="+tokentest.Admin.ID+"&role=admin", std, "")
+			return request(http.MethodGet, "/?user_id="+tokentest.Admin.ID+"&role=admin", std)
 		}},
 		{"json body", func() *http.Request {
 			r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(
 				`{"user_id":"`+tokentest.Admin.ID+`","name":"admin","role":"admin"}`))
 			r.Header.Set("Content-Type", "application/json")
-			tokencheck.AddCookie(r, std)
+			tokencheck.SetBearer(r, std)
 			return r
 		}},
 	}
@@ -137,7 +142,7 @@ func TestRequireRolesPerRoute(t *testing.T) {
 			w := httptest.NewRecorder()
 
 			// when
-			h.ServeHTTP(w, request(http.MethodGet, "/", token, ""))
+			h.ServeHTTP(w, request(http.MethodGet, "/", token))
 
 			// then
 			if w.Code != tc.wantStatus {

@@ -256,6 +256,11 @@ func TokenFromRequest(r *http.Request) (string, error) {
 	return "", ErrNoToken
 }
 
+// SetBearer puts the token into the Authorization header (Bearer) of a request to a service, replacing the one it has.
+func SetBearer(r *http.Request, token string) {
+	r.Header.Set("Authorization", "Bearer "+token)
+}
+
 // VerifyRequest verifies the token of the request (TokenFromRequest, then Verify).
 func (v *Verifier) VerifyRequest(r *http.Request) (Identity, error) {
 	raw, err := TokenFromRequest(r)

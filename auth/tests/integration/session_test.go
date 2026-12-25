@@ -12,30 +12,24 @@ import (
 	"github.com/ingogascher/go-service-kit/auth/tests/support"
 )
 
-// The refresh route sets a new token, with name and role from the database.
+// The refresh route answers with a new token, with name and role from the database. The form of the answer:
+// 056 TC-003 (ersetzt 006 TC-028).
 func TestRefreshRoute(t *testing.T) {
 	cases := []struct {
 		name       string
-		projectURL string
 		noToken    bool
 		roleInDB   string
 		wantStatus int
 		wantRole   string
-		wantSecure bool
 	}{
-		{"standard token, still valid", "", false, "", http.StatusOK, "user", false},
-		{"standard token, https", "https://app.example", false, "", http.StatusOK, "user", true},
-		{"no token", "", true, "", http.StatusUnauthorized, "", false},
-		{"admin changed anna's role to guest", "", false, "guest", http.StatusOK, "guest", false},
+		{"standard token, still valid", false, "", http.StatusOK, "user"},
+		{"no token", true, "", http.StatusUnauthorized, ""},
+		{"admin changed anna's role to guest", false, "guest", http.StatusOK, "guest"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			// given: standard users, anna's open session; the situation of the case
-			var opts []support.Option
-			if tc.projectURL != "" {
-				opts = append(opts, support.WithEnv("PROJECT_URL", tc.projectURL))
-			}
-			a := support.Start(t, opts...)
+			a := support.Start(t)
 			if tc.roleInDB != "" {
 				if _, err := a.Pool.Exec(context.Background(), "UPDATE users SET role = $1 WHERE id = $2", tc.roleInDB, tokentest.Anna.ID); err != nil {
 					t.Fatal(err)
@@ -60,7 +54,7 @@ func TestRefreshRoute(t *testing.T) {
 			if body["user_id"] != tokentest.Anna.ID || body["name"] != "anna" || body["role"] != tc.wantRole {
 				t.Fatalf("body %v", body)
 			}
-			renewed := checkTokenCookie(t, w, tc.wantSecure)
+			renewed := support.IssuedToken(w)
 			claims, old := support.Claims(t, renewed), support.Claims(t, token)
 			if claims["exp"].(float64) <= old["exp"].(float64) {
 				t.Fatalf("new exp %v not later than %v", claims["exp"], old["exp"])
@@ -72,7 +66,7 @@ func TestRefreshRoute(t *testing.T) {
 	}
 }
 
-// Logout ends the session and clears the cookie; every logout gets the same answer.
+// Logout ends the session; every logout gets the same answer. No cookie: 056 TC-003 (ersetzt 006 TC-029).
 func TestLogout(t *testing.T) {
 	std := func() string { return support.StandardToken() }
 	cases := []struct {
@@ -114,9 +108,6 @@ func TestLogout(t *testing.T) {
 			if w.Code != success.Code || w.Body.String() != success.Body.String() {
 				t.Fatalf("answer %d %q, want %d %q", w.Code, w.Body.String(), success.Code, success.Body.String())
 			}
-			if c := support.TokenCookie(w); c == nil || c.MaxAge >= 0 {
-				t.Fatalf("cookie not cleared: %+v", c)
-			}
 			refresh := a.Refresh(support.StandardToken())
 			if ok := refresh.Code == http.StatusOK; ok != tc.wantRefreshOK {
 				t.Fatalf("refresh afterwards %d, want ok = %v", refresh.Code, tc.wantRefreshOK)
@@ -125,15 +116,12 @@ func TestLogout(t *testing.T) {
 	}
 }
 
-// sessionStaysOpen: the logout answered 503 without setting or clearing the cookie; once the database is reachable
+// sessionStaysOpen: the logout answered 503; once the database is reachable
 // again (the service started anew on it), anna's session renews.
 func sessionStaysOpen(t *testing.T, a *support.App, w *httptest.ResponseRecorder) {
 	t.Helper()
 	if w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("status %d, want 503", w.Code)
-	}
-	if c := support.TokenCookie(w); c != nil {
-		t.Fatalf("cookie set or cleared: %+v", c)
 	}
 	again := support.Start(t, support.OnDatabase(a.Pool))
 	if got := again.Refresh(support.StandardToken()).Code; got != http.StatusOK {

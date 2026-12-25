@@ -82,7 +82,7 @@ func ask(t *testing.T, srv *httptest.Server, path, token string) int {
 		t.Fatal(err)
 	}
 	if token != "" {
-		tokencheck.AddCookie(r, token)
+		tokencheck.SetBearer(r, token)
 	}
 	resp, err := srv.Client().Do(r)
 	if err != nil {

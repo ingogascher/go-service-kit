@@ -215,11 +215,11 @@ func TestTC012_022_OwnClaimsInTheToken(t *testing.T) {
 			}
 
 			// then
-			c := support.TokenCookie(w)
-			if w.Code != http.StatusOK || c == nil {
+			token := support.IssuedToken(w)
+			if w.Code != http.StatusOK || token == "" {
 				t.Fatalf("status %d, no token: %s", w.Code, w.Body)
 			}
-			claims := support.Claims(t, c.Value)
+			claims := support.Claims(t, token)
 			for name, value := range claims {
 				if !slices.Contains(fixed, name) && tc.want[name] != value {
 					t.Fatalf("claim %s = %v, want %v", name, value, tc.want[name])
@@ -288,17 +288,19 @@ func TestTC012_024_ClaimValuesNotDeliverable(t *testing.T) {
 	})
 }
 
-// 012 TC-026 — the answers name no own claims (S-033).
-func TestTC012_026_AnswersWithoutOwnClaims(t *testing.T) {
+// 056 TC-003 (ersetzt 012 TC-026) — login and renewal answer with token and expiry next to the identity; no answer names
+// own claims (S-005).
+func TestTC056_003_AnswersWithoutOwnClaims(t *testing.T) {
 	cases := []struct {
 		name   string
 		answer func(a *support.App) *http.Response
+		want   []string
 	}{
-		{"sign-in", func(a *support.App) *http.Response { return a.Login("anna", tokentest.Anna.Secret, "").Result() }},
-		{"renewal", func(a *support.App) *http.Response { return a.Refresh(support.StandardToken()).Result() }},
+		{"sign-in", func(a *support.App) *http.Response { return a.Login("anna", tokentest.Anna.Secret, "").Result() }, signedInFields},
+		{"renewal", func(a *support.App) *http.Response { return a.Refresh(support.StandardToken()).Result() }, signedInFields},
 		{"own user", func(a *support.App) *http.Response {
 			return a.Do(http.MethodGet, "/auth/me", nil, support.StandardToken(), "").Result()
-		}},
+		}, []string{"name", "role", "user_id"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -321,8 +323,8 @@ func TestTC012_026_AnswersWithoutOwnClaims(t *testing.T) {
 				keys = append(keys, k)
 			}
 			slices.Sort(keys)
-			if !slices.Equal(keys, []string{"name", "role", "user_id"}) {
-				t.Fatalf("fields %v, want user_id, name, role", keys)
+			if !slices.Equal(keys, tc.want) {
+				t.Fatalf("fields %v, want %v", keys, tc.want)
 			}
 		})
 	}

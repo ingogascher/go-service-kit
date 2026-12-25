@@ -241,7 +241,7 @@ func (s *syncWriter) Write(p []byte) (int, error) {
 	return s.w.Write(p)
 }
 
-// Do sends a request: body as JSON (nil: none), token in the cookie ("" none), from the client address.
+// Do sends a request: body as JSON (nil: none), token as bearer token ("" none), from the client address.
 func (a *App) Do(method, path string, body any, token, from string) *httptest.ResponseRecorder {
 	var reader io.Reader
 	if body != nil {
@@ -253,7 +253,7 @@ func (a *App) Do(method, path string, body any, token, from string) *httptest.Re
 		r.Header.Set("Content-Type", "application/json")
 	}
 	if token != "" {
-		tokencheck.AddCookie(r, token)
+		tokencheck.SetBearer(r, token)
 	}
 	if from == "" {
 		from = DefaultClient
@@ -269,7 +269,7 @@ func (a *App) Login(name, secret, from string) *httptest.ResponseRecorder {
 	return a.Do(http.MethodPost, "/auth/login", map[string]string{"name": name, "password": secret}, "", from)
 }
 
-// Refresh renews with the token in the cookie.
+// Refresh renews with the token.
 func (a *App) Refresh(token string) *httptest.ResponseRecorder {
 	return a.Do(http.MethodPost, "/auth/refresh", nil, token, "")
 }
@@ -282,6 +282,20 @@ func TokenCookie(w *httptest.ResponseRecorder) *http.Cookie {
 		}
 	}
 	return nil
+}
+
+// IssuedToken is the token a login or renewal answers with, "" if none.
+func IssuedToken(w *httptest.ResponseRecorder) string {
+	var body struct {
+		AccessToken string `json:"access_token"`
+	}
+	if json.Unmarshal(w.Body.Bytes(), &body) == nil && body.AccessToken != "" {
+		return body.AccessToken
+	}
+	if c := TokenCookie(w); c != nil {
+		return c.Value
+	}
+	return ""
 }
 
 // Body decodes a JSON body into a map.

@@ -36,7 +36,7 @@ func openChannel(t *testing.T, address, token string) channelResponse {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tokencheck.AddCookie(r, token)
+	tokencheck.SetBearer(r, token)
 	resp, err := http.DefaultClient.Do(r)
 	if err != nil {
 		t.Fatalf("open the live channel: %v", err)

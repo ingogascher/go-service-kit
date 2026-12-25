@@ -41,7 +41,7 @@ func openStream(t *testing.T, address, path string) (int, *stream) {
 	var resp *http.Response
 	for deadline := time.Now().Add(5 * time.Second); resp == nil && time.Now().Before(deadline); {
 		r, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+address+path, nil)
-		tokencheck.AddCookie(r, tokenOf(tokencheck.RoleUser))
+		support.AddCookie(r, tokenOf(tokencheck.RoleUser))
 		var err error
 		if resp, err = (&http.Client{Transport: &http.Transport{ResponseHeaderTimeout: answerWait}}).Do(r); err != nil { //nolint:bodyclose // closed by the reading goroutine
 			time.Sleep(50 * time.Millisecond)
@@ -142,7 +142,7 @@ func ordinary(t *testing.T, address, path string) <-chan answer {
 	out := make(chan answer, 1)
 	go func() {
 		r, _ := http.NewRequestWithContext(context.WithoutCancel(t.Context()), http.MethodGet, "http://"+address+path, nil)
-		tokencheck.AddCookie(r, tokenOf(tokencheck.RoleUser))
+		support.AddCookie(r, tokenOf(tokencheck.RoleUser))
 		resp, err := (&http.Client{Transport: &http.Transport{}}).Do(r)
 		if err != nil {
 			out <- answer{at: time.Now()}

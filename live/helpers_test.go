@@ -217,7 +217,7 @@ func open(t *testing.T, hub *live.Hub, v *tokencheck.Verifier, token string) *ch
 	c := &channel{header: http.Header{}, arrived: make(chan struct{}, 1), deadline: make(chan struct{}), done: make(chan struct{})}
 	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/live/events", nil)
 	if token != "" {
-		tokencheck.AddCookie(r, token)
+		tokencheck.SetBearer(r, token)
 	}
 	handler := tokencheck.RequireRoles(v, tokencheck.AllRoles...)(hub)
 	go func() {

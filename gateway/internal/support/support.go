@@ -105,14 +105,15 @@ type AuthFake struct {
 	RefreshStatus int // status of /auth/refresh; 200 renews to RefreshToken
 	// RefreshToken is the token a renewal hands out ("": T2).
 	RefreshToken string
-	// LoginAnswer replaces the answer to /auth/login (Status 0: as usual).
-	LoginAnswer Answer
+	// LoginAnswer, RefreshAnswer and LogoutAnswer replace the answer of their route (Status 0: as usual).
+	LoginAnswer, RefreshAnswer, LogoutAnswer Answer
 }
 
-// Answer is an answer a fake gives instead of its usual one: status and headers (Status 0: the usual answer).
+// Answer is an answer a fake gives instead of its usual one: status, headers and body (Status 0: the usual answer).
 type Answer struct {
 	Status int
 	Header http.Header
+	Body   any // nil: the identity of anna
 }
 
 // write writes the answer and tells whether it did (Status set).
@@ -123,7 +124,11 @@ func (a Answer) write(w http.ResponseWriter) bool {
 	for k, v := range a.Header {
 		w.Header()[k] = v
 	}
-	writeJSON(w, a.Status, userAnna)
+	body := a.Body
+	if body == nil {
+		body = userAnna
+	}
+	writeJSON(w, a.Status, body)
 	return true
 }
 
@@ -132,6 +137,12 @@ var (
 	userAnna     = map[string]string{"user_id": tokentest.Anna.ID, "name": "anna", "role": "user"}
 	errorInvalid = map[string]string{"error": "invalid_token"}
 )
+
+// SignedIn is the body of a successful login or renewal of anna: her identity, the token and its remaining lifetime.
+func SignedIn(token string) map[string]any {
+	return map[string]any{"user_id": tokentest.Anna.ID, "name": "anna", "role": "user",
+		"access_token": token, "expires_in": int(tokentest.TokenTTL.Seconds())}
+}
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
@@ -160,6 +171,9 @@ func (a *AuthFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		tokenCookie(w, StandardToken)
 		writeJSON(w, http.StatusOK, userAnna)
 	case "POST /auth/refresh":
+		if a.RefreshAnswer.write(w) {
+			return
+		}
 		if a.RefreshStatus != http.StatusOK {
 			writeJSON(w, a.RefreshStatus, errorInvalid)
 			return
@@ -171,6 +185,9 @@ func (a *AuthFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		tokenCookie(w, token)
 		writeJSON(w, http.StatusOK, userAnna)
 	case "POST /auth/logout":
+		if a.LogoutAnswer.write(w) {
+			return
+		}
 		fakeCookies.Clear(w)
 		w.WriteHeader(http.StatusNoContent)
 	default:
@@ -296,7 +313,7 @@ func (s *Setup) Do(r *http.Request) *httptest.ResponseRecorder {
 func Request(method, path, token string, body io.Reader) *http.Request {
 	r := httptest.NewRequestWithContext(context.Background(), method, path, body)
 	if token != "" {
-		tokencheck.AddCookie(r, token)
+		AddCookie(r, token)
 	}
 	switch method {
 	case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
@@ -307,6 +324,9 @@ func Request(method, path, token string, body io.Reader) *http.Request {
 	}
 	return r
 }
+
+// AddCookie puts the token into the cookie of a request, like the browser.
+func AddCookie(r *http.Request, token string) { tokencheck.AddCookie(r, token) }
 
 // JSONBody is a request body with the JSON of v.
 func JSONBody(v any) io.Reader {
