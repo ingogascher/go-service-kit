@@ -3,6 +3,9 @@
 #
 #   GATE_CI=1        outdated warnt nur
 #   COVERAGE_MIN=70  Untergrenze der Abdeckung (Prozent)
+#
+# outdated meldet eine direkte Abhängigkeit, wenn es eine neuere stabile Version gibt, die laut Modul-Proxy mindestens
+# sieben Tage alt ist, und nennt die neueste solche — dieselbe Regel wie im Gate der Go-Services des Template.
 set -u
 step=${1:?Schritt fehlt}
 COVERAGE_MIN=${COVERAGE_MIN:-70}
@@ -23,6 +26,32 @@ test_run() {
     go test -count=1 -cover -coverpkg=./... "$@" -args -test.gocoverdir="$COVER/$lauf" || status=1
     if [ "$status" -eq 0 ]; then rm -f "$COVER/$lauf.rot"; else : > "$COVER/$lauf.rot"; fi
     return "$status"
+}
+
+MINDESTALTER=$((7 * 24 * 3600))
+
+# neuere_stabile <aktuell> <version …> — die stabilen Versionen über <aktuell>, die neueste zuerst.
+neuere_stabile() {
+    printf '%s\n' "$@" | awk 'function kern(v,  k) { sub(/^v/, "", v); sub(/\+.*/, "", v); vorab = v ~ /-/; sub(/-.*/, "", v)
+            split(v, k, "."); return sprintf("%09d%09d%09d", k[1], k[2], k[3]) }
+        NR == 1 { aktuell = kern($0); aktuell_vorab = vorab; next }
+        /-/ { next }
+        { k = kern($0); if (k > aktuell || (k == aktuell && aktuell_vorab)) print k, $0 }' | sort -r | cut -d' ' -f2
+}
+
+# veraltete_abhaengigkeiten — je veralteter direkter Abhängigkeit eine Zeile `<modul> <version> -> <version>`.
+veraltete_abhaengigkeiten() {
+    go list -m -u -f '{{.Path}} {{.Version}} {{.Indirect}} {{with .Update}}{{.Version}}{{end}}' all |
+        while read -r modul version indirekt neueste; do
+            { [ -z "$neueste" ] || [ "$indirekt" != false ]; } && continue
+            # shellcheck disable=SC2046  # Versionsliste ohne den Modulpfad
+            for kandidat in $(neuere_stabile "$version" $(go list -m -versions "$modul" < /dev/null | cut -s -d' ' -f2-)); do
+                zeit=$(go list -m -f '{{.Time.Unix}}' "$modul@$kandidat" < /dev/null) || continue
+                [ $(($(date +%s) - zeit)) -ge "$MINDESTALTER" ] || continue
+                echo "$modul $version -> $kandidat"
+                break
+            done
+        done
 }
 
 case $step in
@@ -66,7 +95,7 @@ case $step in
         fi
         exit "$status" ;;
     outdated)
-        veraltet=$(go list -m -u -f "{{if and (not .Indirect) (not .Main) .Update}}{{.Path}} {{.Version}} -> {{.Update.Version}}{{end}}" all)
+        veraltet=$(veraltete_abhaengigkeiten)
         [ -z "$veraltet" ] && exit 0
         echo "$veraltet"
         [ "${GATE_CI:-}" = 1 ] && { echo "Warnung: veraltet (CI)" >&2; exit 0; }
