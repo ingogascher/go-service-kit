@@ -2,6 +2,20 @@
 
 Je Version: geänderte Migrationen, Wege und Events — oder dass sich nichts davon ändert.
 
+## v0.12.0
+
+Events nennen, wer sie ausgelöst hat (Vorhaben 059 der Workbench).
+
+- `messaging`: Ein Event aus der Anfrage eines angemeldeten Benutzers trägt dessen Benutzer-ID und Rolle in den Headern `x-user-id`
+  und `x-user-role`, nie das Token oder den Namen. `messaging.NewEvent` setzt sie aus dem Kontext, `messaging.UserFrom(ctx)` liest
+  sie im Handler. Ein dort entstandenes Event trägt den Benutzer weiter; Postausgang, erneute Versuche und die Rückgabe aus der
+  Dead-Letter-Queue behalten ihn.
+- Neu: `messaging.User`, `messaging.UserFrom`, `messaging.Event.User`; in Tests `messagingtest.Received.User` und `HasUser`.
+- **Events:** `auth.user_changed.v1` nennt in den Headern den Benutzer, der die Änderung ausgelöst hat. Inhalt und Schema bleiben.
+- **Migrationen, Wege:** keine Änderung; der Postausgang speichert den Benutzer in der vorhandenen Spalte `trace`.
+- **Umstieg:** Events mit `messaging.NewEvent` und dem Kontext der Anfrage bzw. des Handlers bauen, sonst fehlt der Benutzer.
+  Vorhandene Events, auch gespeicherte, gelten weiter als ohne Benutzer.
+
 ## v0.11.0
 
 - `postgres`: Der Eintrag eines Aufrufs trägt den Text der Abfrage (`db.query.text`), Werte darin sind durch `?` ersetzt. Damit erscheinen

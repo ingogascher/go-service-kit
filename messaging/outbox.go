@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/otel/propagation"
 
 	"github.com/ingogascher/go-service-kit/observability"
 )
@@ -23,6 +25,8 @@ import (
 //	    body        jsonb NOT NULL,
 //	    trace       jsonb NOT NULL DEFAULT '{}'
 //	);
+//
+// The column trace holds the trace context and, under names of their own, the user of the event.
 const OutboxTable = "event_outbox"
 
 // outboxBatch is how many stored events one round sends at most.
@@ -44,12 +48,12 @@ func NewOutbox(pool *pgxpool.Pool, client *Client) *Outbox {
 
 // Add stores the event in the transaction of the change; it is sent once the transaction is committed.
 func (o *Outbox) Add(ctx context.Context, tx pgx.Tx, e Event) error {
-	trace, err := json.Marshal(e.Trace)
+	carried := propagation.MapCarrier{}
+	maps.Copy(carried, e.Trace)
+	e.User.writeTo(carried)
+	trace, err := json.Marshal(carried)
 	if err != nil {
 		return err
-	}
-	if e.Trace == nil {
-		trace = []byte("{}")
 	}
 	_, err = tx.Exec(ctx, "INSERT INTO "+OutboxTable+" (id, name, occurred_at, body, trace) VALUES ($1, $2, $3, $4, $5)",
 		e.ID, e.Name, e.OccurredAt, e.Body, trace)
@@ -107,6 +111,7 @@ func (o *Outbox) sendStored(ctx context.Context) error {
 			}
 			s.event.Body = body
 			_ = json.Unmarshal(trace, &s.event.Trace)
+			s.event.User = readUser(propagation.MapCarrier(s.event.Trace))
 			pending = append(pending, s)
 		}
 		rows.Close()

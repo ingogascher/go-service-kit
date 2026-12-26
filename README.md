@@ -193,6 +193,31 @@ gewöhnlichen `*pgxpool.Pool`; der Auth-Service nutzt denselben Baustein.
   gegen den angemeldeten Benutzer prüft. Ein erneuter Versuch behält Trace und Sender (Header `x-sender` in der
   Wartewarteschlange des Empfängers). Fehlt die `user_id`, fehlt das Attribut.
 
+### Benutzer im Event (`messaging.UserFrom`)
+Ein Event nennt neben dem Inhalt, wer es ausgelöst hat: Benutzer-ID und Rolle aus dem geprüften Token, nie das Token oder den Namen.
+
+```go
+e, err := messaging.NewEvent(r.Context(), "konto.angelegt.v1", payload) // Absender: Kontext der Anfrage
+
+func handle(ctx context.Context, d messaging.Delivery) error {          // Empfänger
+	user, ok := messaging.UserFrom(ctx)                                  // ok ist false: kein Benutzer
+	…
+}
+```
+
+- **Was der Service tut:** Er baut jedes Event mit `messaging.NewEvent` und reicht dafür den Kontext der Anfrage bzw. des Handlers
+  durch. Mit einem anderen Kontext oder einem von Hand gebauten `messaging.Event` fehlt der Benutzer.
+- **Absender:** Der Benutzer kommt aus `tokencheck.IdentityFrom(ctx)`, also nur an einem Weg mit Rollen in der Routentabelle. An
+  einem öffentlichen Weg, ohne Anfrage oder wenn nur das Gateway das Token prüft, trägt das Event keinen.
+- **Empfänger:** Ein Event, das im Handler mit dessen Kontext entsteht, trägt den Benutzer weiter, ebenso trägt es keinen, wenn das
+  empfangene keinen hat. Das Recht prüft der Empfänger selbst anhand der Rolle; ohne Benutzer fehlt es.
+- **Bleibt gleich** im Postausgang, bei jedem erneuten Versuch und nach der Rückgabe aus der Dead-Letter-Queue, auch wenn das Token
+  inzwischen abgelaufen ist. Es gilt die Rolle beim Auslösen.
+- **Form:** zwei Header der Nachricht, `x-user-id` (UUID) und `x-user-role` (Rollenname), beide als Text. Ohne Benutzer fehlen beide;
+  fehlt einer, gilt das Event als ohne Benutzer. Im Postausgang stehen sie unter denselben Namen in der Spalte `trace`. Die
+  `user_id` der Nachricht (AMQP) ist etwas anderes: der sendende Service.
+- **Logs und Traces** des Moduls nennen den Benutzer nicht.
+
 ### Einstieg des live-service (`live.Main`, `live.Project`)
 Ein live-service eines Projekts ist nur sein Einstieg mit Rollen-Set und Routentabelle — wie Gateway und Auth-Service:
 

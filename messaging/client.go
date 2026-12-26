@@ -163,6 +163,7 @@ func (c *Client) Publish(ctx context.Context, e Event) error {
 	defer span.End()
 	headers := amqp.Table{}
 	otel.GetTextMapPropagator().Inject(ctx, tableCarrier(headers))
+	e.User.writeTo(tableCarrier(headers))
 	err := c.send(ctx, EventsExchange, e.Name, amqp.Publishing{
 		MessageId: e.ID, Type: e.Name, Timestamp: e.OccurredAt, DeliveryMode: amqp.Persistent,
 		ContentType: "application/json", UserId: c.cfg.User, Headers: headers, Body: e.Body,
@@ -382,6 +383,7 @@ func (c *Client) process(queue string, s subscription, d amqp.Delivery) {
 		name = s.event
 	}
 	ctx := otel.GetTextMapPropagator().Extract(c.ctx, tableCarrier(d.Headers))
+	ctx = context.WithValue(ctx, eventUserKey{}, readUser(tableCarrier(d.Headers)))
 	ctx, span := tracer.Start(ctx, "process "+name, trace.WithSpanKind(trace.SpanKindConsumer),
 		trace.WithAttributes(attribute.String("messaging.system", "rabbitmq"),
 			attribute.String("messaging.destination.name", queue), attribute.String("messaging.message.id", d.MessageId),
@@ -465,7 +467,7 @@ func senderOf(d amqp.Delivery) string {
 	return sender
 }
 
-// retryHeaders are the headers of a retried event: the trace, the next attempt and the sender, without RabbitMQ's own.
+// retryHeaders are the headers of a retried event: the trace, the user, the next attempt and the sender, without RabbitMQ's own.
 func retryHeaders(in amqp.Table, attempt int, sender string) amqp.Table {
 	out := amqp.Table{}
 	for k, v := range in {
@@ -495,7 +497,7 @@ func (c *Client) Close() {
 	})
 }
 
-// tableCarrier carries the trace context in the AMQP headers.
+// tableCarrier carries the trace context and the user in the AMQP headers.
 type tableCarrier amqp.Table
 
 func (t tableCarrier) Get(key string) string {

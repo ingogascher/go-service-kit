@@ -1,7 +1,7 @@
 // Package messaging lets a Go service publish and receive events over RabbitMQ: at least once, with the trace
-// carried in the message headers, bounded unacknowledged deliveries, retries with growing waits and a dead-letter
-// queue per consumer. Queues, users and rights come from the event registry of the contract repository (package
-// rabbitmqsetup at the start of the stack); a service never declares anything itself.
+// and the user who caused the event in the message headers, bounded unacknowledged deliveries, retries with growing
+// waits and a dead-letter queue per consumer. Queues, users and rights come from the event registry of the contract
+// repository (package rabbitmqsetup at the start of the stack); a service never declares anything itself.
 package messaging
 
 import (
@@ -155,9 +155,12 @@ type Event struct {
 	Body []byte
 	// Trace is the W3C trace context of the call the event came about in (traceparent, tracestate).
 	Trace map[string]string
+	// User is who caused the event; the zero User if nobody did.
+	User User
 }
 
-// NewEvent builds an event of the name with a new ID, the current time, the payload as JSON and the trace of ctx.
+// NewEvent builds an event of the name with a new ID, the current time, the payload as JSON, the trace of ctx and the
+// user behind ctx (UserFrom): pass on the context of the request or of the handler.
 func NewEvent(ctx context.Context, name string, payload any) (Event, error) {
 	body, err := json.Marshal(payload)
 	if err != nil {
@@ -165,7 +168,8 @@ func NewEvent(ctx context.Context, name string, payload any) (Event, error) {
 	}
 	trace := propagation.MapCarrier{}
 	otel.GetTextMapPropagator().Inject(ctx, trace)
-	return Event{ID: uuid.NewString(), Name: name, OccurredAt: time.Now().UTC(), Body: body, Trace: trace}, nil
+	user, _ := UserFrom(ctx)
+	return Event{ID: uuid.NewString(), Name: name, OccurredAt: time.Now().UTC(), Body: body, Trace: trace, User: user}, nil
 }
 
 // Delivery is an event as a consumer receives it.
@@ -179,7 +183,8 @@ type Delivery struct {
 }
 
 // Handler processes one delivery. nil acknowledges it; an error wrapping ErrUnreadable sends it to the dead-letter
-// queue at once; any other error tries it again after the wait of the retry plan.
+// queue at once; any other error tries it again after the wait of the retry plan. UserFrom(ctx) is who caused the event;
+// an event built with ctx carries the same user.
 type Handler func(ctx context.Context, d Delivery) error
 
 // Typed decodes the body into T before calling handle: unknown fields are ignored; a body that is no JSON, a field of
