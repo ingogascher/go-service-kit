@@ -5,6 +5,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -105,5 +106,48 @@ func TestDefaultReadTimeout(t *testing.T) {
 	// then
 	if srv.ReadTimeout != 15*time.Second {
 		t.Fatalf("read timeout %v, want 15s", srv.ReadTimeout)
+	}
+}
+
+// A request line or header beyond the limit is refused before the handler, so before log and trace: a few dozen of them
+// would otherwise fill the memory of a small service (fundus 001 TC-040).
+func TestOverlongHeadIsRefusedBeforeTheHandler(t *testing.T) {
+	const allowed, tooLong = 8 << 10, 100 << 10
+	cases := []struct {
+		name       string
+		path       int
+		header     int
+		wantStatus int
+	}{
+		{"long path within the limit", allowed, 0, http.StatusOK},
+		{"path beyond the limit", tooLong, 0, http.StatusRequestHeaderFieldsTooLarge},
+		{"header beyond the limit", 1, tooLong, http.StatusRequestHeaderFieldsTooLarge},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// given: a server with a route that notes whether it was reached
+			route := &bodyReader{}
+			address := serve(t, server.New(route))
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+address+"/"+strings.Repeat("p", tc.path), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("X-Filler", strings.Repeat("h", tc.header))
+
+			// when
+			resp, err := http.DefaultClient.Do(req)
+
+			// then
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = resp.Body.Close()
+			if resp.StatusCode != tc.wantStatus {
+				t.Fatalf("status %d, want %d", resp.StatusCode, tc.wantStatus)
+			}
+			if reached := route.complete.Load(); reached != (tc.wantStatus == http.StatusOK) {
+				t.Fatalf("handler reached: %v", reached)
+			}
+		})
 	}
 }
