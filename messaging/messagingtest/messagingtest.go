@@ -426,6 +426,9 @@ type Received struct {
 	Delivery messaging.Delivery
 	TraceID  string
 	At       time.Time
+	// User is who caused the event, as the handler reads it (messaging.UserFrom); HasUser is false if it names none.
+	User    messaging.User
+	HasUser bool
 }
 
 // Recorder records the calls of its handler.
@@ -449,7 +452,9 @@ func (r *Recorder) Handler(fail func(messaging.Delivery) error) messaging.Handle
 func (r *Recorder) Record(ctx context.Context, d messaging.Delivery) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.calls = append(r.calls, Received{Delivery: d, TraceID: trace.SpanContextFromContext(ctx).TraceID().String(), At: time.Now()})
+	user, hasUser := messaging.UserFrom(ctx)
+	r.calls = append(r.calls, Received{Delivery: d, TraceID: trace.SpanContextFromContext(ctx).TraceID().String(), At: time.Now(),
+		User: user, HasUser: hasUser})
 }
 
 // Calls are the calls so far.
