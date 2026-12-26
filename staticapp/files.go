@@ -21,8 +21,15 @@ const (
 	minCompressed = 1024
 )
 
-// hashedName is a file the build names after its content (main-5XKQ2ABC.js): it never changes under this name.
-var hashedName = regexp.MustCompile(`-[0-9A-Z]{8}\.[0-9a-z.]+$`)
+// hashedName is a file the build names after its content (main-5XKQ2ABC.js): it never changes under this name. The hash is
+// written in base32.
+var hashedName = regexp.MustCompile(`-([2-7A-Z]{8})\.[0-9a-z.]+$`)
+
+// isHashed tells whether the name carries a hash; digits alone are a date (plan-20261226.pdf).
+func isHashed(name string) bool {
+	match := hashedName.FindStringSubmatch(name)
+	return match != nil && strings.Trim(match[1], "234567") != ""
+}
 
 // contentTypes are the ones the standard library does not know without the tables of the system.
 var contentTypes = map[string]string{
@@ -42,11 +49,16 @@ type file struct {
 	tag          string
 }
 
-// load reads every file of the app, by URL path.
+// load reads every file of the app, by URL path. A link to a file is read, a link to a folder skipped: a mounted volume
+// keeps such links for itself.
 func load(files fs.FS) (map[string]file, error) {
 	loaded := map[string]file{}
 	err := fs.WalkDir(files, ".", func(name string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() {
+			return err
+		}
+		target, err := fs.Stat(files, name)
+		if err != nil || target.IsDir() {
 			return err
 		}
 		content, err := fs.ReadFile(files, name)
@@ -65,7 +77,7 @@ func load(files fs.FS) (map[string]file, error) {
 func newFile(name string, content []byte) (file, error) {
 	sum := sha256.Sum256(content)
 	f := file{content: content, contentType: contentType(name, content), cacheControl: revalidate, tag: hex.EncodeToString(sum[:16])}
-	if hashedName.MatchString(name) {
+	if isHashed(name) {
 		f.cacheControl = forever
 	}
 	if len(content) < minCompressed || !isText(f.contentType) {
