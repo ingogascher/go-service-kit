@@ -21,7 +21,7 @@ func ListenAddress(getenv func(string) string) string {
 	return ":8080"
 }
 
-// Deadlines of the server. There is deliberately no write deadline: it would also cut off long answers (a login
+// Deadlines and limits of the server. There is deliberately no write deadline: it would also cut off long answers (a login
 // hashing under load, a forward through the gateway, an event stream); the services bound their own work.
 const (
 	// readTimeout bounds reading head and body of a request (slow senders must not hold connections).
@@ -29,6 +29,9 @@ const (
 	readHeaderTimeout = 10 * time.Second
 	// idleTimeout closes a kept-alive connection without a next request.
 	idleTimeout = 2 * time.Minute
+	// maxHeaderBytes bounds request line and headers; Go answers 431 beyond it, before the handler. The path of a request
+	// stays in memory until its trace is exported: with the 1 MB of Go a few dozen requests end a small service.
+	maxHeaderBytes = 16 << 10
 	// defaultStopTimeout is how long Serve waits for running requests when it stops.
 	defaultStopTimeout = 10 * time.Second
 )
@@ -37,7 +40,7 @@ const (
 type stoppingKey struct{}
 
 // New is the HTTP server of the handler with the deadlines of the service: a request whose head and body have not
-// fully arrived within 15 s is aborted. A handler may extend the deadline for its request
+// fully arrived within 15 s is aborted, one with more than 16 KB of request line and headers gets 431. A handler may extend the deadline for its request
 // (http.ResponseController.SetReadDeadline): the gateway does for a route with its own read timeout. Every request
 // carries the stop signal of the server (Stopping).
 func New(handler http.Handler) *http.Server {
@@ -47,6 +50,7 @@ func New(handler http.Handler) *http.Server {
 		ReadHeaderTimeout: readHeaderTimeout,
 		ReadTimeout:       readTimeout,
 		IdleTimeout:       idleTimeout,
+		MaxHeaderBytes:    maxHeaderBytes,
 		BaseContext: func(net.Listener) context.Context {
 			return context.WithValue(context.Background(), stoppingKey{}, (<-chan struct{})(stopping))
 		},

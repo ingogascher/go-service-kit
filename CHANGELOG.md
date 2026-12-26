@@ -2,6 +2,12 @@
 
 Je Version: geänderte Migrationen, Wege und Events — oder dass sich nichts davon ändert.
 
+## v0.13.1
+
+- `server`: Anfragezeile und Header einer Anfrage sind zusammen auf 16 KB begrenzt, darüber antwortet der Server mit 431. Bisher galt
+  die Vorgabe von Go (1 MB); wenige Dutzend sehr lange Adressen konnten so den Speicher eines kleinen Service füllen.
+- **Migrationen, Wege, Events:** keine Änderung. **Umstieg:** nichts zu tun.
+
 ## v0.13.0
 
 Eine gebaute Single-Page-App ausliefern, ohne eigenen Webserver.
