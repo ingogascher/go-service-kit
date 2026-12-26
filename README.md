@@ -16,6 +16,7 @@ verdrahtet nur noch: Konfiguration, Routentabelle, Rollen-Set und seine Erweiter
 | `messaging`, `rabbitmqsetup`, `cmd/rabbitmq-setup` | Events über RabbitMQ: Outbox, Empfang, Aufbau aus der Registry |
 | `postgres` | Datenbank eines Service öffnen (`postgres.Open(ctx, url)`), jeder Aufruf steht im Trace |
 | `live` | Live-Kanal: Meldungen an angemeldete Browser als Server-Sent Events, Live-Events mit Rollen aus `LIVE_EVENTS`; Einstieg des live-service `live.Main(live.Project{…})` |
+| `staticapp`, `cmd/static-app` | liefert eine gebaute Single-Page-App aus: *Eine gebaute App ausliefern* |
 | `service` | Start eines Go-Service aus der Umgebung: Logs, Traces, Token-Prüfung mit den Schlüsseln des Auth-Service, Verbindung zu RabbitMQ; `service.FromEnv(…)`, dann `Setup.LoadKeys(ctx)`; `service/servicetest` für Tests |
 | `overview`, `cmd/overview` | Generator der Übersicht unter `docs/overview/` und des Abdeckungsberichts; liest die Routentabelle eines Service unter `internal/app` und in seinem Einstieg (`cmd/<service>/`) |
 | `server`, `jsonhttp`, `observability`, `clientaddr`, `contracttest` | HTTP-Server, JSON-Antworten, Logs und Traces, Client-Adresse, Vertragstests |
@@ -71,6 +72,31 @@ curl http://<service>:8080/<weg> -H "Authorization: Bearer $TOKEN"
 
   In Tests setzt `tokencheck.SetBearer(r, token)` den Header einer Anfrage an einen Service; eine Anfrage an das Gateway
   trägt das Token im Cookie `gateway.CookieName`.
+
+## Eine gebaute App ausliefern
+
+`static-app` ist der ganze Webserver einer Oberfläche. Das Image der App baut ihn in einer Stufe mit Go und übernimmt nur das
+Programm und die gebauten Dateien:
+
+```dockerfile
+RUN CGO_ENABLED=0 GOBIN=/out go install -trimpath -ldflags="-s -w" github.com/ingogascher/go-service-kit/cmd/static-app@vX.Y.Z
+```
+
+| Variable | Bedeutung | Vorgabe |
+|---|---|---|
+| `STATIC_APP_DIR` | Ordner mit der gebauten App; ohne `index.html` darin startet er nicht | `/srv/app` |
+| `STATIC_APP_NOT_PAGES` | Wege, die mit allem darunter nie die Seite der App bekommen, durch Komma getrennt: `/api,/auth` | keine |
+| `LISTEN_ADDRESS` | Adresse des Servers | `:8080` |
+
+Dazu `OTEL_SERVICE_NAME`, `OTEL_RESOURCE_ATTRIBUTES` und `OTEL_EXPORTER_OTLP_ENDPOINT` wie bei jedem Service. `static-app healthcheck`
+fragt den eigenen Weg `/healthz` ab, für die Gesundheitsprüfung des Containers.
+
+- Ein Weg ohne Endung ist eine Seite und bekommt `index.html`; ein Weg mit Endung ist eine Datei, fehlt sie, ist die Antwort 404.
+- Dateien mit Prüfsumme im Namen, wie sie Angular baut (`main-5XKQ2ABC.js`), darf der Browser dauerhaft speichern; alle anderen
+  prüft er bei jedem Aufruf neu.
+- Die App liegt im Speicher; neue Dateien gelten nach einem Neustart.
+- Die `Content-Security-Policy` erlaubt nur die eigene Adresse, dazu Stile in der Seite (Angular fügt die Stile seiner Komponenten
+  so ein) und `data:`-Bilder; Skripte in der Seite sind gesperrt.
 
 ## Erweiterungspunkte
 

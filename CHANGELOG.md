@@ -2,6 +2,15 @@
 
 Je Version: geänderte Migrationen, Wege und Events — oder dass sich nichts davon ändert.
 
+## v0.13.0
+
+Eine gebaute Single-Page-App ausliefern, ohne eigenen Webserver.
+
+- Neu: Paket `staticapp` und Befehl `cmd/static-app`. Er liefert die Dateien einer gebauten App aus und für jeden Weg, der eine
+  Seite ist, ihre `index.html`. Logs nach dem Log-Vertrag, Traces, `GET /healthz`, Komprimierung, Zwischenspeicherung und eine
+  strenge `Content-Security-Policy` sind dabei (README, *Eine gebaute App ausliefern*).
+- **Migrationen, Wege, Events:** keine Änderung. **Umstieg:** nichts zu tun.
+
 ## v0.12.0
 
 Events nennen, wer sie ausgelöst hat (Vorhaben 059 der Workbench).
