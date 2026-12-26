@@ -3,6 +3,7 @@ package staticapp_test
 import (
 	"compress/gzip"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -24,10 +25,11 @@ var script = strings.Repeat("console.log('app');\n", 200)
 
 func builtApp() fstest.MapFS {
 	return fstest.MapFS{
-		"index.html":     {Data: []byte(page)},
-		hashedFile[1:]:   {Data: []byte(script)},
-		fixedFile[1:]:    {Data: []byte(script)},
-		"media/icon.svg": {Data: []byte("<svg/>")},
+		"index.html":        {Data: []byte(page)},
+		hashedFile[1:]:      {Data: []byte(script)},
+		fixedFile[1:]:       {Data: []byte(script)},
+		"media/icon.svg":    {Data: []byte("<svg/>")},
+		"plan-20261226.txt": {Data: []byte("plan")},
 	}
 }
 
@@ -47,6 +49,7 @@ func TestPagesFilesAndPathsThatAreNeither(t *testing.T) {
 		{"file with a hash in its name", http.MethodGet, hashedFile, false, http.StatusOK, script, forever},
 		{"file with a hash, compressed", http.MethodGet, hashedFile, true, http.StatusOK, script, forever},
 		{"file without a hash", http.MethodGet, fixedFile, false, http.StatusOK, script, revalidate},
+		{"file with a date in its name", http.MethodGet, "/plan-20261226.txt", false, http.StatusOK, "plan", revalidate},
 		{"path that is no page", http.MethodGet, "/api", false, http.StatusNotFound, "", ""},
 		{"below a path that is no page", http.MethodGet, "/api/x", false, http.StatusNotFound, "", ""},
 		{"page whose name only begins like one", http.MethodGet, "/apiary", false, http.StatusOK, page, revalidate},
@@ -108,6 +111,21 @@ func content(t *testing.T, w *httptest.ResponseRecorder, compressed bool) string
 		t.Fatal(err)
 	}
 	return string(body)
+}
+
+// Frontend 001 TC-036 — a link to a folder, as in a mounted volume, does not keep the app from starting.
+func TestLinkToAFolderIsSkipped(t *testing.T) {
+	// given
+	app := builtApp()
+	app["link"] = &fstest.MapFile{Data: []byte("media"), Mode: fs.ModeSymlink}
+
+	// when
+	_, err := staticapp.Handler(app, nil)
+
+	// then
+	if err != nil {
+		t.Fatal(err)
+	}
 }
 
 // Frontend 001 TC-036 — an app without its page does not start.
