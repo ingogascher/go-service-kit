@@ -2,6 +2,13 @@
 
 Je Version: geänderte Migrationen, Wege und Events — oder dass sich nichts davon ändert.
 
+## v0.14.3
+
+**Datenschutz:** Traces verlassen einen Service ohne Adresse und Browserkennung des Aufrufers und ohne die Parameter einer Anfrage, auch beim
+Aufruf eines anderen Service. Bisher standen sie an jedem Schritt.
+
+- **Migrationen, Wege und Events:** keine Änderung.
+
 ## v0.14.2
 
 `static-app`: Auch Teile einer App, die erst später geladen werden und deren Name einen Hash in Groß- und Kleinbuchstaben trägt

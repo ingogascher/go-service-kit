@@ -67,6 +67,7 @@ func NewLogger(w io.Writer, s Service) *slog.Logger {
 }
 
 // SetupTracing installs the OTLP trace exporter and the W3C propagator; the returned function flushes and stops it.
+// A span leaves the service without address, browser and parameters of a request.
 // What OpenTelemetry itself reports (a collector out of reach) goes to the logger as a warning.
 // OTEL_TRACES_EXPORTER=none (tests) installs only the propagator.
 func SetupTracing(ctx context.Context, logger *slog.Logger, s Service, getenv func(string) string) (func(context.Context) error, error) {
@@ -84,7 +85,7 @@ func SetupTracing(ctx context.Context, logger *slog.Logger, s Service, getenv fu
 	}
 	res := resource.NewWithAttributes(semconv.SchemaURL,
 		semconv.ServiceName(s.Name), semconv.ServiceVersion(s.Version), semconv.DeploymentEnvironmentName(s.Environment))
-	provider := sdktrace.NewTracerProvider(sdktrace.WithBatcher(exporter), sdktrace.WithResource(res))
+	provider := sdktrace.NewTracerProvider(sdktrace.WithBatcher(privateExporter{exporter}), sdktrace.WithResource(res))
 	otel.SetTracerProvider(provider)
 	return provider.Shutdown, nil
 }
