@@ -178,6 +178,30 @@ func TestTC002_020_NameOfATestUserTaken(t *testing.T) {
 	}
 }
 
+// 002 TC-020 — the list would take the last active admin away: nothing is written (S-015).
+func TestTC002_020_LastAdminStays(t *testing.T) {
+	// given: dora, a user in the list, is the only active admin; the list names no admin
+	env, pool, _ := support.Prepare(t, support.WithoutUsers(), support.WithEnv(environmentName, "test"))
+	insertTestUsers(t, pool)
+	if _, err := pool.Exec(context.Background(), "UPDATE users SET role = CASE WHEN id = $1 THEN 'admin' ELSE 'user' END", dora.ID); err != nil {
+		t.Fatalf("given: %v", err)
+	}
+	before := storedText(t, pool)
+	list := testUsers()
+	list.List = []auth.TestUser{emil, dora}
+
+	// when
+	err := auth.SeedTestUsers(context.Background(), func(k string) string { return env[k] }, io.Discard, auth.Options{TestUsers: list})
+
+	// then
+	if err == nil {
+		t.Error("the last active admin was taken away")
+	}
+	if storedText(t, pool) != before {
+		t.Error("the database changed")
+	}
+}
+
 // 002 TC-021 — the large set are exactly 500 further users, also after a second run (S-016).
 func TestTC002_021_LargeSet(t *testing.T) {
 	cases := []struct {
@@ -193,7 +217,9 @@ func TestTC002_021_LargeSet(t *testing.T) {
 			a := support.Start(t, support.WithEnv(environmentName, "test"))
 			others := userCount(t, a)
 			if tc.there {
-				_ = seed(auth.SeedLargeTestSet, a.Env)
+				if err := seed(auth.SeedLargeTestSet, a.Env); err != nil {
+					t.Fatalf("given: %v", err)
+				}
 			}
 
 			// when
@@ -215,19 +241,22 @@ func TestTC002_022_OnlyInDevAndTest(t *testing.T) {
 	cases := []struct {
 		name        string
 		environment string
+		stack       string // what the container says about itself
 		command     seedCommand
 		wantUsers   int // 0: refused
 	}{
-		{"dev", "dev", auth.SeedTestUsers, 3},
-		{"test", "test", auth.SeedTestUsers, 3},
-		{"prod", "prod", auth.SeedTestUsers, 0},
-		{"not named", "", auth.SeedTestUsers, 0},
-		{"large set in prod", "prod", auth.SeedLargeTestSet, 0},
+		{"dev", "dev", "dev", auth.SeedTestUsers, 3},
+		{"test", "test", "test", auth.SeedTestUsers, 3},
+		{"prod", "prod", "prod", auth.SeedTestUsers, 0},
+		{"not named", "", "test", auth.SeedTestUsers, 0},
+		{"large set in prod", "prod", "prod", auth.SeedLargeTestSet, 0},
+		{"dev on a stack that is prod", "dev", "prod", auth.SeedTestUsers, 0},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			// given: a database without users; the environment of the case
-			env, pool, _ := support.Prepare(t, support.WithoutUsers(), support.WithEnv(environmentName, tc.environment))
+			env, pool, _ := support.Prepare(t, support.WithoutUsers(), support.WithEnv(environmentName, tc.environment),
+				support.WithEnv("OTEL_RESOURCE_ATTRIBUTES", "service.version=test,deployment.environment.name="+tc.stack))
 			before := storedText(t, pool)
 
 			// when

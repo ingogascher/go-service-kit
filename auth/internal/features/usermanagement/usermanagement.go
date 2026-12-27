@@ -75,7 +75,7 @@ func (h *Handlers) Create(w http.ResponseWriter, r *http.Request) {
 		reason = "invalid_role"
 	}
 	if reason == "" {
-		reason = ruleReason(h.Rule, req.Name, req.Password)
+		reason = passwords.Violation(h.Rule, req.Name, req.Password)
 	}
 	if reason != "" {
 		web.Event(ctx, h.Logger, EventCreated, admin.UserID, web.ResultRejected, slog.String("reason", reason))
@@ -99,15 +99,6 @@ func (h *Handlers) Create(w http.ResponseWriter, r *http.Request) {
 	}
 	web.Event(ctx, h.Logger, EventCreated, admin.UserID, web.ResultSuccess, slog.String("target_user_id", created.ID))
 	jsonhttp.Write(w, http.StatusCreated, web.UserOf(created))
-}
-
-// ruleReason is the violated password rule, "" if none.
-func ruleReason(extra passwords.Rule, name, password string) string {
-	var rule *passwords.RuleError
-	if errors.As(passwords.Check(extra, name, password), &rule) {
-		return rule.Reason
-	}
-	return ""
 }
 
 // ChangeRole answers POST /auth/users/{id}/role.
@@ -155,7 +146,7 @@ func (h *Handlers) ResetPassword(w http.ResponseWriter, r *http.Request) {
 		h.answer(w, r, EventPasswordReset, target, err)
 		return
 	}
-	if reason := ruleReason(h.Rule, target.Name, req.Password); reason != "" {
+	if reason := passwords.Violation(h.Rule, target.Name, req.Password); reason != "" {
 		h.reject(w, r, EventPasswordReset, http.StatusUnprocessableEntity, "invalid_password", reason)
 		return
 	}

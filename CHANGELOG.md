@@ -16,6 +16,7 @@ sonst kommt eine Person mit Startpasswort nicht weiter. Jeder Vertrag mit den An
   nicht. Frei sind `/auth/me`, `/auth/password`, `/auth/refresh` und `/auth/logout`. Services prüfen es nicht selbst.
 - Das Kennzeichen steht als Claim `must_change_password` im Token, solange der Zwang gilt; ein Token ohne ihn, auch jedes vor dem
   Update ausgestellte, gilt als „muss nicht ändern“. Jedes Erneuern liest es neu aus der Datenbank.
+- Setzt ein Admin ein Passwort zurück, während die Person es gerade ändert, gilt das des Admins; das Ändern antwortet 401.
 - **Testpersonen:** `auth.Options.TestUsers` und die Befehle `seed` und `seed-large` des Auth-Service, nur in den Umgebungen `dev`
   und `test` (README, *Testpersonen*). Im Code: `auth.SeedTestUsers`, `auth.SeedLargeTestSet`.
 - Code: `tokencheck.Identity` und `tokencheck.IdentityBody` tragen `MustChangePassword`. Ein eigener Claim darf nicht mehr
@@ -31,8 +32,8 @@ sonst kommt eine Person mit Startpasswort nicht weiter. Jeder Vertrag mit den An
 ### Umstieg
 1. Im Vertrag `must_change_password` (boolean, immer vorhanden) in die Antworten von Login, Erneuern, `/auth/me` und `/auth/password`
    aufnehmen.
-2. Im Frontend die Seite „Neues Passwort“ ergänzen: zeigen, solange `must_change_password` wahr ist oder eine Antwort 403
-   `password_change_required` kommt; nach dem Ändern `POST /auth/refresh` aufrufen, erst das neue Token hebt die Sperre auf.
+2. Im Frontend die Seite „Neues Passwort“ ergänzen: zeigen, solange `must_change_password` wahr ist. Bei 403
+   `password_change_required` zuerst `POST /auth/refresh` aufrufen und das Kennzeichen der Antwort nehmen; nach dem Ändern `POST /auth/refresh` aufrufen, erst das neue Token hebt die Sperre auf.
 3. Auth-Service und Gateway zusammen ausliefern, der Befehl `migrate` läuft vorher.
 
 ## v0.13.1

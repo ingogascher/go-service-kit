@@ -185,6 +185,41 @@ func TestTC002_029_ChangeTheStartPassword(t *testing.T) {
 	}
 }
 
+// 002 TC-029 — an admin resets the password while the person changes it: the password of the admin wins (S-025, S-022).
+func TestTC002_029_ResetWhileChanging(t *testing.T) {
+	// given: gast with a start password; the admin resets it once the current one is verified, before the new one is stored
+	const secondStart = "zweiter-start-2026"
+	var reset func()
+	a := support.Start(t, support.WithOptions(func(o *auth.Options) {
+		o.PasswordRule = func(_, password string) string {
+			if password == ownSecret {
+				reset()
+			}
+			return ""
+		}
+	}))
+	resetGast(t, a)
+	admin := support.Token(tokentest.Admin, tokentest.AdminSession, 0)
+	token := support.IssuedToken(a.Login(tokentest.Gast.Name, startSecret, ""))
+	reset = func() {
+		if w := a.Do(http.MethodPost, "/auth/users/"+tokentest.Gast.ID+"/password", map[string]string{"password": secondStart}, admin, ""); w.Code != http.StatusOK {
+			t.Errorf("reset: status %d", w.Code)
+		}
+	}
+
+	// when
+	w := changePassword(a, token, startSecret, ownSecret)
+
+	// then
+	if w.Code != http.StatusUnauthorized || support.Body(t, w)["error"] != "invalid_credentials" {
+		t.Errorf("answer %d %s, want 401 invalid_credentials", w.Code, w.Body)
+	}
+	if got := a.Login(tokentest.Gast.Name, ownSecret, "").Code; got != http.StatusUnauthorized {
+		t.Errorf("sign-in with the overtaken password: status %d", got)
+	}
+	checkMustChange(t, a.Login(tokentest.Gast.Name, secondStart, ""), true)
+}
+
 // entrance is a browser at the gateway in front of the auth service and another service; it keeps the token cookie.
 type entrance struct {
 	t       *testing.T

@@ -322,6 +322,11 @@ einem Admin zurückgesetztes Passwort. Das gilt immer, eine Einstellung dafür g
   Auth-Service. Ein Service prüft das Kennzeichen nicht selbst.
 - **Ende der Sperre:** Jedes Erneuern liest das Kennzeichen aus der Datenbank. Nach dem Ändern ruft das Frontend darum
   `POST /auth/refresh` auf, sonst bleibt es bis zum Ablauf des Tokens gesperrt.
+- **Trotz Änderung gesperrt:** Erneuert das Gateway im selben Moment ein abgelaufenes Token, kann der Browser noch ein gesperrtes
+  behalten. Bei 403 `password_change_required` ruft das Frontend darum zuerst `POST /auth/refresh` auf und zeigt die Seite nur, wenn
+  `must_change_password` dann noch wahr ist.
+- **Grenze:** Setzt ein Admin ein Passwort zurück, enden die Sitzungen sofort; ein schon ausgestelltes Token gilt noch bis zu seinem
+  Ablauf (`AUTH_TOKEN_TTL`), wie nach dem Sperren eines Kontos.
 - **Ablehnung:** Ein neues Passwort, das dem bisherigen gleicht, ist 422 `{"error": "invalid_user", "reason": "equals_current"}`.
 
 ### Testpersonen (`auth.Options.TestUsers`, Befehle `seed` und `seed-large`)
@@ -341,10 +346,11 @@ auth.Main(auth.Options{TestUsers: auth.TestUsers{
 - **Vorgabe:** keine; ohne Testpersonen enden beide Befehle mit einem Fehler.
 - **`seed`** stellt die Liste her: Fehlende entstehen, Geänderte bekommen Name, Rolle, Sperre und Passwort zurück. Alle anderen Konten
   bleiben, wie sie sind. **`seed-large`** stellt nur die große Menge her (`person-001` …), zusätzlich zu allem, was da ist.
-- **Umgebung:** Nur wenn `DEPLOYMENT_ENVIRONMENT_NAME` `dev` oder `test` ist, sonst Fehler, ohne zu schreiben. Der Container braucht die
-  Variable selbst, dazu wie `migrate` `DATABASE_URL`, `OTEL_SERVICE_NAME` und `OTEL_RESOURCE_ATTRIBUTES`.
+- **Umgebung:** Nur wenn `DEPLOYMENT_ENVIRONMENT_NAME` `dev` oder `test` ist, und `deployment.environment.name` in
+  `OTEL_RESOURCE_ATTRIBUTES` denselben Wert nennt, sonst Fehler, ohne zu schreiben. Der Container braucht die Variable selbst, dazu wie
+  `migrate` `DATABASE_URL`, `OTEL_SERVICE_NAME` und `OTEL_RESOURCE_ATTRIBUTES`.
 - **Alles oder nichts:** ein Lauf ist eine Transaktion. Trägt ein anderes Konto den Namen einer Testperson, endet er mit einem Fehler,
-  der den Namen nennt.
+  der den Namen nennt; ebenso, wenn danach kein aktiver Admin mehr da wäre.
 - **Events:** je angelegter oder in Rolle oder Sperre geänderter Testperson eines über den Postausgang, dazu der Hook. Senden tut sie der
   laufende Auth-Service, spätestens nach `RABBITMQ_RETRY_INTERVAL`, höchstens 100 je Runde. Ein wiederhergestelltes Passwort beendet
   die Sitzungen der Person, ohne Event.

@@ -78,7 +78,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	hash, err := h.Hasher.Hash(req.New)
 	if err == nil {
-		user, err = h.Users.ChangePassword(ctx, user.ID, hash, id.SessionID)
+		user, err = h.Users.ChangePassword(ctx, user.ID, user.PasswordHash, hash, id.SessionID)
+	}
+	if errors.Is(err, users.ErrPasswordChanged) {
+		web.Event(ctx, h.Logger, Event, id.UserID, web.ResultFailure)
+		jsonhttp.Error(w, http.StatusUnauthorized, "invalid_credentials")
+		return
 	}
 	if err != nil {
 		observability.Error(ctx, h.Logger, "password change failed", err)
@@ -92,12 +97,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // violation is the reason why the new password is refused, "" if it is valid. The current one was verified before.
 func (h *Handler) violation(name string, req request) string {
-	var rule *passwords.RuleError
-	if errors.As(passwords.Check(h.Rule, name, req.New), &rule) {
-		return rule.Reason
-	}
-	if req.New == req.Current {
+	reason := passwords.Violation(h.Rule, name, req.New)
+	if reason == "" && req.New == req.Current {
 		return reasonEqualsCurrent
 	}
-	return ""
+	return reason
 }

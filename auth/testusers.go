@@ -48,10 +48,28 @@ const environmentVariable = "DEPLOYMENT_ENVIRONMENT_NAME"
 
 var seedEnvironments = []string{"dev", "test"}
 
+// checkSeedEnvironment refuses every environment but seedEnvironments, told twice: by environmentVariable, given to the
+// command, and by the resource attributes, which the container has from its stack. A command started with the wrong
+// variable so writes nothing in production.
+func checkSeedEnvironment(getenv func(string) string) error {
+	environment := getenv(environmentVariable)
+	if !slices.Contains(seedEnvironments, environment) {
+		return fmt.Errorf("test users only in the environments %s: %s is %q", strings.Join(seedEnvironments, " and "), environmentVariable, environment)
+	}
+	service, err := observability.ServiceFromEnv(getenv)
+	if err != nil {
+		return err
+	}
+	if service.Environment != environment {
+		return fmt.Errorf("test users not restored: %s is %q, but the stack is %q", environmentVariable, environment, service.Environment)
+	}
+	return nil
+}
+
 // SeedTestUsers restores the list of opts.TestUsers (command seed): missing ones are created, changed ones get back
 // name, role, status and password, all in one transaction; every other account stays. An environment other than dev or
-// test, an invalid list or an account that has the name of a test user is an error, and nothing is written. The running
-// auth service sends the events.
+// test, an invalid list, an account that has the name of a test user or a list that would leave no active admin is an
+// error, and nothing is written. The running auth service sends the events.
 func SeedTestUsers(ctx context.Context, getenv func(string) string, out io.Writer, opts Options) error {
 	return seedTestUsers(ctx, getenv, out, opts, opts.TestUsers.List)
 }
@@ -62,8 +80,8 @@ func SeedLargeTestSet(ctx context.Context, getenv func(string) string, out io.Wr
 }
 
 func seedTestUsers(ctx context.Context, getenv func(string) string, out io.Writer, opts Options, list []TestUser) error {
-	if environment := getenv(environmentVariable); !slices.Contains(seedEnvironments, environment) {
-		return fmt.Errorf("test users only in the environments %s: %s is %q", strings.Join(seedEnvironments, " and "), environmentVariable, environment)
+	if err := checkSeedEnvironment(getenv); err != nil {
+		return err
 	}
 	if err := opts.Validate(); err != nil {
 		return err
@@ -82,7 +100,11 @@ func seedTestUsers(ctx context.Context, getenv func(string) string, out io.Write
 	service := testusers.Service{Users: store, Hasher: opts.hasher()}
 	result, err := service.Restore(ctx, wanted, opts.TestUsers.Password)
 	if err != nil {
-		observability.Error(ctx, logger, "test users not restored", err)
+		logged := err
+		if errors.Is(err, testusers.ErrNameTaken) {
+			logged = testusers.ErrNameTaken // the name is for the person at the command, not for the log
+		}
+		observability.Error(ctx, logger, "test users not restored", logged)
 		return err
 	}
 	logger.InfoContext(ctx, "test users restored", "event.name", "auth.test_users_restored",

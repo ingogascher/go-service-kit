@@ -50,6 +50,10 @@ func (s *Service) Restore(ctx context.Context, wanted []User, password string) (
 		if err != nil {
 			return err
 		}
+		hadAdmin, err := users.HasActiveAdmin(ctx, tx)
+		if err != nil {
+			return err
+		}
 		for _, want := range wanted {
 			was, exists := stored[want.ID]
 			if !exists {
@@ -67,7 +71,11 @@ func (s *Service) Restore(ctx context.Context, wanted []User, password string) (
 				result.Changed++
 			}
 		}
-		return nil
+		hasAdmin, err := users.HasActiveAdmin(ctx, tx)
+		if err == nil && hadAdmin && !hasAdmin {
+			err = users.ErrLastAdmin
+		}
+		return err
 	})
 	if err != nil {
 		return Result{}, fmt.Errorf("test users: %w", err)

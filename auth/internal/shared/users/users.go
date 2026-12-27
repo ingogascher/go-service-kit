@@ -30,6 +30,8 @@ var (
 	ErrNotFound  = errors.New("users: not found")
 	ErrNameTaken = errors.New("users: name taken")
 	ErrLastAdmin = errors.New("users: last active admin")
+	// ErrPasswordChanged: the password is no longer the one that was verified.
+	ErrPasswordChanged = errors.New("users: password changed meanwhile")
 	// ErrHook wraps the error of the project's hook on a user change; the change did not happen.
 	ErrHook        = errors.New("users: hook on user change failed")
 	ErrInvalidName = errors.New("invalid_name: a user name has 1 to 64 characters from a-z, A-Z, 0-9 and . _ - @ +")
@@ -262,24 +264,38 @@ func (s *Store) SetActive(ctx context.Context, id string, active bool) (User, bo
 	})
 }
 
+// HasActiveAdmin tells whether an active admin exists.
+func HasActiveAdmin(ctx context.Context, tx pgx.Tx) (bool, error) {
+	var has bool
+	err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM users WHERE role = $1 AND active)", string(tokencheck.RoleAdmin)).Scan(&has)
+	return has, err
+}
+
 // ChangePassword stores the hash of the password the user chose and ends every session of the user except keep.
-func (s *Store) ChangePassword(ctx context.Context, id, hash, keep string) (User, error) {
-	return s.setPassword(ctx, id, hash, false, keep)
+// ErrPasswordChanged if the stored hash is no longer verified, the one the current password was checked against:
+// a reset by an admin meanwhile wins.
+func (s *Store) ChangePassword(ctx context.Context, id, verified, hash, keep string) (User, error) {
+	return s.change(ctx, id, func(tx pgx.Tx, u User, _ int) error {
+		if u.PasswordHash != verified {
+			return ErrPasswordChanged
+		}
+		return storePassword(ctx, tx, id, hash, false, keep)
+	})
 }
 
 // SetStartPassword stores the hash of a password the user has to change and ends every session of the user.
 func (s *Store) SetStartPassword(ctx context.Context, id, hash string) (User, error) {
-	return s.setPassword(ctx, id, hash, true, "")
+	return s.change(ctx, id, func(tx pgx.Tx, _ User, _ int) error {
+		return storePassword(ctx, tx, id, hash, true, "")
+	})
 }
 
-func (s *Store) setPassword(ctx context.Context, id, hash string, mustChange bool, keep string) (User, error) {
-	return s.change(ctx, id, func(tx pgx.Tx, _ User, _ int) error {
-		if _, err := tx.Exec(ctx, "UPDATE users SET password_hash = $2, must_change_password = $3, updated_at = now() WHERE id = $1",
-			id, hash, mustChange); err != nil {
-			return err
-		}
-		return EndSessions(ctx, tx, id, keep)
-	})
+func storePassword(ctx context.Context, tx pgx.Tx, id, hash string, mustChange bool, keep string) error {
+	if _, err := tx.Exec(ctx, "UPDATE users SET password_hash = $2, must_change_password = $3, updated_at = now() WHERE id = $1",
+		id, hash, mustChange); err != nil {
+		return err
+	}
+	return EndSessions(ctx, tx, id, keep)
 }
 
 // EndSessions ends every session of the user except keep ("" none).

@@ -3,6 +3,7 @@
 package passwords
 
 import (
+	"errors"
 	"regexp"
 	"strings"
 	"unicode/utf8"
@@ -62,4 +63,13 @@ func Check(extra Rule, name, password string) error {
 		return &RuleError{Reason: ruleReasonFallback}
 	}
 	return &RuleError{Reason: reason}
+}
+
+// Violation is the reason of the violated password rule, "" if the password follows all of them.
+func Violation(extra Rule, name, password string) string {
+	var rule *RuleError
+	if errors.As(Check(extra, name, password), &rule) {
+		return rule.Reason
+	}
+	return ""
 }
