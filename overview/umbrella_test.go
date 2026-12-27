@@ -13,6 +13,28 @@ import (
 	"github.com/ingogascher/go-service-kit/overview"
 )
 
+// Labels merged from two Compose files come as a list (`docker compose config --no-interpolate`); the overview is the same.
+func TestLabelsAsAList(t *testing.T) {
+	// given: the overview of the fixture umbrella; then its Compose with the labels of the gateway as a list, a value with =
+	root := umbrella(t)
+	generate(t, root, overview.Umbrella)
+	want := snapshot(t, root)
+	sources := sourcesOf(t, root, overview.Umbrella)
+	dir, file := filepath.Split(sources.Compose)
+	replaceIn(t, dir, file, `"labels": { "overview.ebene": "Gateway" }`, `"labels": ["overview.ebene=Gateway", "rule=a=b", "flag"]`)
+
+	// when
+	err := overview.Generate(root, overview.Umbrella, sources)
+
+	// then
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	if got := snapshot(t, root); !reflect.DeepEqual(got, want) {
+		t.Errorf("the overview changed with the form of the labels")
+	}
+}
+
 // TC-006 — a tag does not change the overview (S-007).
 func TestTagDoesNotChangeTheOverview(t *testing.T) {
 	// given: the fixture umbrella as a Git repository; its overview without a tag for comparison; then an annotated

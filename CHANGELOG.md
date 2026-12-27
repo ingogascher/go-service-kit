@@ -2,6 +2,13 @@
 
 Je Version: geänderte Migrationen, Wege und Events — oder dass sich nichts davon ändert.
 
+## v0.15.1
+
+Die Übersicht des Haupt-Repos (`overview … umbrella`) bricht nicht mehr ab, wenn die Labels eines Dienstes aus mehreren Compose-Dateien
+zusammenkommen; Compose gibt sie dann als Liste aus.
+
+- **Migrationen, Wege und Events:** keine Änderung.
+
 ## v0.15.0
 
 Das Gateway nimmt zustandsändernde Anfragen, die Anmeldung und WebSocket-Verbindungen auch von weiteren Adressen an, etwa von der alten, solange ein

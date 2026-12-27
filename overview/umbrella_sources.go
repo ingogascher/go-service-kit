@@ -156,14 +156,32 @@ type composeService struct {
 	Build *struct {
 		Context string `json:"context"`
 	} `json:"build"`
-	Labels    map[string]string `json:"labels"`
-	Profiles  []string          `json:"profiles"`
-	Networks  map[string]any    `json:"networks"`
-	DependsOn map[string]any    `json:"depends_on"`
+	Labels    composeLabels  `json:"labels"`
+	Profiles  []string       `json:"profiles"`
+	Networks  map[string]any `json:"networks"`
+	DependsOn map[string]any `json:"depends_on"`
 	Volumes   []struct {
 		Type   string `json:"type"`
 		Source string `json:"source"`
 	} `json:"volumes"`
+}
+
+// composeLabels are the labels of a service: a map, or a list of name=value when Compose merged them from several files
+// without interpolation.
+type composeLabels map[string]string
+
+// UnmarshalJSON reads both forms.
+func (l *composeLabels) UnmarshalJSON(raw []byte) error {
+	var list []string
+	if json.Unmarshal(raw, &list) != nil {
+		return json.Unmarshal(raw, (*map[string]string)(l))
+	}
+	*l = make(composeLabels, len(list))
+	for _, entry := range list {
+		name, value, _ := strings.Cut(entry, "=")
+		(*l)[name] = value
+	}
+	return nil
 }
 
 // layerLabel names the layer of a service in the service map.
