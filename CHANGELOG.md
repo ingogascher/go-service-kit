@@ -7,7 +7,7 @@ Je Version: geänderte Migrationen, Wege und Events — oder dass sich nichts da
 Das Gateway nimmt zustandsändernde Anfragen, die Anmeldung und WebSocket-Verbindungen auch von weiteren Adressen an, etwa von der alten, solange ein
 Projekt umzieht: `GATEWAY_ADDITIONAL_ORIGINS=https://alt.example,https://192.0.2.10:8443`. Ohne Eintrag gilt wie bisher nur `PROJECT_URL`.
 
-- Es zählt der genaue Wert aus Schema, Host und Port. Ein Eintrag mit Pfad (auch nur `/` am Ende), Platzhalter oder ausgeschriebenem Standard-Port
+- Es zählt der genaue Wert aus Schema, Host und Port. Ein Eintrag mit Pfad (auch nur `/` am Ende), Platzhalter, Umlaut (statt `xn--…`) oder ausgeschriebenem Standard-Port
   verhindert den Start, die Meldung nennt ihn.
 - Das Compose des Gateways muss die Variable durchreichen: `GATEWAY_ADDITIONAL_ORIGINS: ${GATEWAY_ADDITIONAL_ORIGINS:-}`.
 - Ob das Token-Cookie Secure trägt, folgt weiter allein `PROJECT_URL`. Ist sie `https`, geht die Anmeldung unter einer weiteren `http`-Adresse nicht: Der
