@@ -3,8 +3,19 @@ package auth
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"slices"
+	"strconv"
+	"strings"
 
+	"github.com/google/uuid"
+
+	"github.com/ingogascher/go-service-kit/auth/internal/features/testusers"
+	"github.com/ingogascher/go-service-kit/auth/internal/shared/passwords"
+	"github.com/ingogascher/go-service-kit/auth/internal/shared/users"
+	"github.com/ingogascher/go-service-kit/messaging"
+	"github.com/ingogascher/go-service-kit/observability"
 	"github.com/ingogascher/go-service-kit/tokencheck"
 )
 
@@ -32,14 +43,94 @@ type LargeTestSet struct {
 	Role       tokencheck.Role
 }
 
-var errNotImplemented = errors.New("not implemented")
+// environmentVariable names the environment of the stack; test users exist only in seedEnvironments.
+const environmentVariable = "DEPLOYMENT_ENVIRONMENT_NAME"
 
-// SeedTestUsers restores the list of opts.TestUsers (command seed).
-func SeedTestUsers(_ context.Context, _ func(string) string, _ io.Writer, _ Options) error {
-	return errNotImplemented
+var seedEnvironments = []string{"dev", "test"}
+
+// SeedTestUsers restores the list of opts.TestUsers (command seed): missing ones are created, changed ones get back
+// name, role, status and password, all in one transaction; every other account stays. An environment other than dev or
+// test, an invalid list or an account that has the name of a test user is an error, and nothing is written. The running
+// auth service sends the events.
+func SeedTestUsers(ctx context.Context, getenv func(string) string, out io.Writer, opts Options) error {
+	return seedTestUsers(ctx, getenv, out, opts, opts.TestUsers.List)
 }
 
-// SeedLargeTestSet restores the large set of opts.TestUsers (command seed-large).
-func SeedLargeTestSet(_ context.Context, _ func(string) string, _ io.Writer, _ Options) error {
-	return errNotImplemented
+// SeedLargeTestSet restores the large set of opts.TestUsers (command seed-large) like SeedTestUsers the list.
+func SeedLargeTestSet(ctx context.Context, getenv func(string) string, out io.Writer, opts Options) error {
+	return seedTestUsers(ctx, getenv, out, opts, opts.TestUsers.Large.users())
+}
+
+func seedTestUsers(ctx context.Context, getenv func(string) string, out io.Writer, opts Options, list []TestUser) error {
+	if environment := getenv(environmentVariable); !slices.Contains(seedEnvironments, environment) {
+		return fmt.Errorf("test users only in the environments %s: %s is %q", strings.Join(seedEnvironments, " and "), environmentVariable, environment)
+	}
+	if err := opts.Validate(); err != nil {
+		return err
+	}
+	wanted, err := opts.checkedTestUsers(list)
+	if err != nil {
+		return err
+	}
+	pool, logger, err := openForCommand(ctx, getenv, out)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	// Without a connection to RabbitMQ: the events are stored here and sent by the running service.
+	store := users.NewStore(pool, messaging.NewOutbox(pool, nil), opts.OnUserChange)
+	service := testusers.Service{Users: store, Hasher: opts.hasher()}
+	result, err := service.Restore(ctx, wanted, opts.TestUsers.Password)
+	if err != nil {
+		observability.Error(ctx, logger, "test users not restored", err)
+		return err
+	}
+	logger.InfoContext(ctx, "test users restored", "event.name", "auth.test_users_restored",
+		"created", result.Created, "changed", result.Changed, "unchanged", len(wanted)-result.Created-result.Changed)
+	return nil
+}
+
+// checkedTestUsers checks the list like the user management a new user, and that no ID or name is in it twice.
+func (o Options) checkedTestUsers(list []TestUser) ([]testusers.User, error) {
+	if len(list) == 0 {
+		return nil, errors.New("auth: Options.TestUsers names no test users for this command")
+	}
+	wanted := make([]testusers.User, 0, len(list))
+	seen := make(map[string]bool, 2*len(list))
+	for _, u := range list {
+		id, err := uuid.Parse(u.ID)
+		if err != nil {
+			return nil, fmt.Errorf("auth: test user %q: ID %q is not a UUID", u.Name, u.ID)
+		}
+		if err := users.CheckName(u.Name); err != nil {
+			return nil, fmt.Errorf("auth: test user %q: %w", u.Name, err)
+		}
+		if !tokencheck.InSet(u.Role, o.RoleSet()) {
+			return nil, fmt.Errorf("auth: test user %q: the role %q is not in the role set", u.Name, u.Role)
+		}
+		if err := passwords.Check(o.PasswordRule, u.Name, o.TestUsers.Password); err != nil {
+			return nil, fmt.Errorf("auth: test user %q: %w", u.Name, err)
+		}
+		name := strings.ToLower(u.Name)
+		if seen[id.String()] || seen[name] {
+			return nil, fmt.Errorf("auth: test user %q: ID or name twice in the list", u.Name)
+		}
+		seen[id.String()], seen[name] = true, true
+		wanted = append(wanted, testusers.User{ID: id.String(), Name: u.Name, Role: u.Role, Active: !u.Deactivated})
+	}
+	return wanted, nil
+}
+
+// largeSetNamespace makes the IDs of the large set: the same name has the same ID in every run.
+var largeSetNamespace = uuid.MustParse("5b0c3c0e-6f0a-4d51-9a57-0d6a3f1f7c22")
+
+// users are the generated test users: the numbers start at 1 and have as many digits as the last one.
+func (s LargeTestSet) users() []TestUser {
+	digits := len(strconv.Itoa(s.Count))
+	out := make([]TestUser, 0, max(0, s.Count))
+	for i := range s.Count {
+		name := fmt.Sprintf("%s%0*d", s.NamePrefix, digits, i+1)
+		out = append(out, TestUser{ID: uuid.NewSHA1(largeSetNamespace, []byte(name)).String(), Name: name, Role: s.Role})
+	}
+	return out
 }
