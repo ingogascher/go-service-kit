@@ -10,6 +10,7 @@ regexTarget = "secret"
 regexes = [
   '''^(admin|anna|gast|bernd|carla|chefin|zorro)-(neu-|zwei-)?geheim-202[67]$''',
   '''^(clara|dora)-start-2026$''',
+  '''^selbst-gewaehlt-2026$''',  # Passwort, das die Person im Test selbst wählt (002 TC-027 bis TC-029)
   '''^inhalt-geheim-4711$''',  # Inhalt eines Test-Events, das in keiner Logzeile stehen darf (008 TC-012, TC-013)
   '''^dGhlIHNhbXBsZSBub25jZQ==$''',  # Beispiel-Schlüssel aus RFC 6455 (Sec-WebSocket-Key) der Upgrade-Anfragen in Tests (018)
 ]
