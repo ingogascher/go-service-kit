@@ -108,6 +108,16 @@ func (s *Store) ByID(ctx context.Context, id string) (User, error) {
 	return scanUser(s.pool.QueryRow(ctx, "SELECT "+userColumns+" FROM users WHERE id = $1", id))
 }
 
+// SignedIn finds the active user with this open session; ErrNotFound when the session has ended or belongs to someone
+// else, or the user is deactivated.
+func (s *Store) SignedIn(ctx context.Context, id, sessionID string) (User, error) {
+	if !validID(id) || !validID(sessionID) {
+		return User{}, ErrNotFound
+	}
+	return scanUser(s.pool.QueryRow(ctx, "SELECT "+userColumns+` FROM users WHERE id = $1 AND active
+		AND EXISTS (SELECT 1 FROM sessions WHERE id = $2 AND user_id = $1 AND ended_at IS NULL)`, id, sessionID))
+}
+
 // List returns all users by name, without their password hashes.
 func (s *Store) List(ctx context.Context) ([]User, error) {
 	rows, err := s.pool.Query(ctx, "SELECT id::text, name, role, active FROM users ORDER BY lower(name)")

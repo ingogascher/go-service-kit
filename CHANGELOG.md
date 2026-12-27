@@ -2,6 +2,15 @@
 
 Je Version: geänderte Migrationen, Wege und Events — oder dass sich nichts davon ändert.
 
+## v0.14.1
+
+**Sicherheit:** Ein gesperrter, herabgestufter oder zurückgesetzter Admin konnte das mit seinem noch gültigen Token selbst rückgängig
+machen. Jeder Weg des Auth-Service mit Anmeldung prüft jetzt in der Datenbank, ob die Sitzung offen, das Konto aktiv und die Rolle noch
+erlaubt ist: 401 `unauthorized` bzw. 403 `forbidden`, nicht erreichbare Datenbank 503 `unavailable`. An anderen Services gilt ein
+ausgestelltes Token weiter bis zu seinem Ablauf.
+
+- **Migrationen, Wege und Events:** keine Änderung.
+
 ## v0.14.0
 
 Ein Startpasswort muss geändert werden, dazu Testpersonen für die Entwicklung.

@@ -325,8 +325,9 @@ einem Admin zurückgesetztes Passwort. Das gilt immer, eine Einstellung dafür g
 - **Trotz Änderung gesperrt:** Erneuert das Gateway im selben Moment ein abgelaufenes Token, kann der Browser noch ein gesperrtes
   behalten. Bei 403 `password_change_required` ruft das Frontend darum zuerst `POST /auth/refresh` auf und zeigt die Seite nur, wenn
   `must_change_password` dann noch wahr ist.
-- **Grenze:** Setzt ein Admin ein Passwort zurück, enden die Sitzungen sofort; ein schon ausgestelltes Token gilt noch bis zu seinem
-  Ablauf (`AUTH_TOKEN_TTL`), wie nach dem Sperren eines Kontos.
+- **Grenze:** Setzt ein Admin ein Passwort zurück, sperrt er ein Konto oder ändert er eine Rolle, gilt das im Auth-Service sofort: Jeder
+  Weg mit Anmeldung prüft Sitzung, Konto und Rolle in der Datenbank. An anderen Services gilt ein schon ausgestelltes Token noch bis zu
+  seinem Ablauf (`AUTH_TOKEN_TTL`).
 - **Ablehnung:** Ein neues Passwort, das dem bisherigen gleicht, ist 422 `{"error": "invalid_user", "reason": "equals_current"}`.
 
 ### Testpersonen (`auth.Options.TestUsers`, Befehle `seed` und `seed-large`)

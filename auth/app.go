@@ -35,6 +35,7 @@ import (
 	"github.com/ingogascher/go-service-kit/auth/internal/features/usermanagement"
 	"github.com/ingogascher/go-service-kit/auth/internal/shared/db"
 	"github.com/ingogascher/go-service-kit/auth/internal/shared/passwords"
+	"github.com/ingogascher/go-service-kit/auth/internal/shared/signedin"
 	"github.com/ingogascher/go-service-kit/auth/internal/shared/throttle"
 	"github.com/ingogascher/go-service-kit/auth/internal/shared/tokens"
 	"github.com/ingogascher/go-service-kit/auth/internal/shared/users"
@@ -192,7 +193,7 @@ func routes(cfg config, opts Options, store *users.Store, hasher passwords.Hashe
 		{Pattern: "POST /auth/users/{id}/password", Roles: admin, Handler: http.HandlerFunc(manage.ResetPassword)},
 	}
 	mux := jsonhttp.NewServeMux()
-	if err := tokencheck.Register(mux, verifier, table); err != nil {
+	if err := tokencheck.Register(mux, verifier, signedin.Check{Users: store, Logger: logger}.Routes(table)); err != nil {
 		return nil, nil, err
 	}
 	return observability.Middleware(logger, mux), table, nil
