@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -18,7 +19,7 @@ import (
 // statusClientClosedRequest is the status of a request whose client left before the answer (as nginx names it).
 const statusClientClosedRequest = 499
 
-// stateChanging are the methods that need the project's origin.
+// stateChanging are the methods that need an allowed origin.
 var stateChanging = map[string]bool{http.MethodPost: true, http.MethodPut: true, http.MethodPatch: true, http.MethodDelete: true}
 
 // routeHandler checks origin, token, start password, roles and body of a request of the route and forwards it; the body streams to
@@ -29,7 +30,7 @@ func (g *Gateway) routeHandler(route Route) http.Handler {
 		limit = *route.MaxBodyBytes
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if (stateChanging[r.Method] || isUpgrade(r)) && !g.sameOrigin(r.Header.Get("Origin")) {
+		if (stateChanging[r.Method] || isUpgrade(r)) && !g.allowedOrigin(r.Header.Get("Origin")) {
 			jsonhttp.Error(w, http.StatusForbidden, "origin_not_allowed")
 			return
 		}
@@ -83,8 +84,8 @@ func connectionNamesUpgrade(values []string) bool {
 	return false
 }
 
-// sameOrigin compares an Origin header with the project address (scheme, host, port).
-func (g *Gateway) sameOrigin(origin string) bool {
+// allowedOrigin tells whether an Origin header is the project address or an additional origin (scheme, host, port).
+func (g *Gateway) allowedOrigin(origin string) bool {
 	if origin == "" {
 		return false
 	}
@@ -92,7 +93,11 @@ func (g *Gateway) sameOrigin(origin string) bool {
 	if err != nil {
 		return false
 	}
-	return strings.EqualFold(u.Scheme, g.cfg.ProjectURL.Scheme) && strings.EqualFold(u.Host, g.cfg.ProjectURL.Host)
+	return sameOrigin(u, g.cfg.ProjectURL) || slices.ContainsFunc(g.cfg.AdditionalOrigins, func(allowed *url.URL) bool { return sameOrigin(u, allowed) })
+}
+
+func sameOrigin(a, b *url.URL) bool {
+	return strings.EqualFold(a.Scheme, b.Scheme) && strings.EqualFold(a.Host, b.Host)
 }
 
 // authenticate returns the token to pass on and its identity: the one of the cookie if valid, a renewed one if it

@@ -51,7 +51,38 @@ func LoadConfig(getenv func(string) string, upstreams ...string) (Config, error)
 			cfg.TrustedProxies = append(cfg.TrustedProxies, p)
 		}
 	}
+	cfg.AdditionalOrigins, err = additionalOrigins(getenv("GATEWAY_ADDITIONAL_ORIGINS"))
+	errs = append(errs, err)
 	return cfg, errors.Join(errs...)
+}
+
+// additionalOrigins reads the comma-separated origins. An entry no browser sends as origin would never match and only
+// show up as a refused login, so it is an error.
+func additionalOrigins(raw string) ([]*url.URL, error) {
+	var origins []*url.URL
+	var errs []error
+	for entry := range strings.SplitSeq(raw, ",") {
+		if entry = strings.TrimSpace(entry); entry == "" {
+			continue
+		}
+		u, err := url.Parse(entry)
+		if err != nil || !isOrigin(u) {
+			errs = append(errs, fmt.Errorf("GATEWAY_ADDITIONAL_ORIGINS: not an origin (http(s)://host[:port], without a default port, a path or a wildcard): %q", entry))
+			continue
+		}
+		origins = append(origins, u)
+	}
+	return origins, errors.Join(errs...)
+}
+
+// defaultPorts are the ports a browser leaves out of an origin.
+var defaultPorts = map[string]string{"http": "80", "https": "443"}
+
+// isOrigin tells whether the address consists of nothing but http(s), a host and a port other than the default one.
+func isOrigin(u *url.URL) bool {
+	port, web := defaultPorts[u.Scheme]
+	bare := url.URL{Scheme: u.Scheme, Host: u.Host}
+	return web && u.Hostname() != "" && u.Port() != port && !strings.Contains(u.Host, "*") && *u == bare
 }
 
 func projectURL(raw string) (*url.URL, error) {
