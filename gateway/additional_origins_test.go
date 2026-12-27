@@ -12,6 +12,9 @@ import (
 	"github.com/ingogascher/go-service-kit/gateway/internal/support"
 )
 
+// twoOrigins are the additional origins of TC-001 and TC-002.
+const twoOrigins = "https://Old.example,https://192.0.2.10:8443"
+
 // loadOrigins reads the settings of a gateway at https://app.example with these additional origins.
 func loadOrigins(origins string) (gateway.Config, error) {
 	env := map[string]string{"PROJECT_URL": "https://app.example", "GATEWAY_ADDITIONAL_ORIGINS": origins}
@@ -51,7 +54,7 @@ func TestTC061_001_OriginOfStateChangingRequests(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			// given: two additional origins; the standard token in the cookie
-			s := support.NewGateway(t, support.WithConfig(withOrigins(t, "https://Old.example,https://192.0.2.10:8443")))
+			s := support.NewGateway(t, support.WithConfig(withOrigins(t, twoOrigins)))
 			r := support.Request(http.MethodPost, tc.path, support.StandardToken, nil)
 			r.Header.Del("Origin")
 			if tc.origin != "" {
@@ -75,7 +78,7 @@ func TestTC061_001_OriginOfStateChangingRequests(t *testing.T) {
 // 061 TC-002 — a WebSocket connection from an additional origin stands (S-002).
 func TestTC061_002_UpgradeFromAdditionalOrigin(t *testing.T) {
 	// given
-	address, fake := upgradeGateway(t, withOrigins(t, "https://old.example"))
+	address, fake := upgradeGateway(t, withOrigins(t, twoOrigins))
 	c := support.Dial(t, address)
 
 	// when
@@ -122,6 +125,7 @@ func TestTC061_003_ValidAdditionalOrigins(t *testing.T) {
 func TestTC061_004_InvalidAdditionalOrigins(t *testing.T) {
 	for _, entry := range []string{
 		"old.example", "ftp://old.example", "https://old.example/", "https://*.example", "https://user@old.example", "https://old.example:443",
+		"https://old.example:", "https://old.example:0443", "https://old.example#", "https://münchen.example",
 	} {
 		t.Run(entry, func(t *testing.T) {
 			// given: a valid entry ahead of the invalid one
