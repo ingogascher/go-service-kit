@@ -30,7 +30,7 @@ var (
 	ErrNotFound  = errors.New("users: not found")
 	ErrNameTaken = errors.New("users: name taken")
 	ErrLastAdmin = errors.New("users: last active admin")
-	// ErrPasswordChanged: the password is no longer the one that was verified.
+	// ErrPasswordChanged: the password is no longer the one that was verified, or at a login the user is deactivated.
 	ErrPasswordChanged = errors.New("users: password changed meanwhile")
 	// ErrHook wraps the error of the project's hook on a user change; the change did not happen.
 	ErrHook        = errors.New("users: hook on user change failed")
@@ -318,10 +318,16 @@ func EndSessions(ctx context.Context, tx pgx.Tx, userID, keep string) error {
 	return err
 }
 
-// OpenSession starts a session of the user and returns its ID.
-func (s *Store) OpenSession(ctx context.Context, userID string) (string, error) {
+// OpenSession starts a session of the user and returns its ID. ErrPasswordChanged if the user is deactivated or the
+// stored hash is no longer verified, the one the password was checked against: an admin meanwhile wins. The row lock
+// lets a change of the user wait, which then ends this session too.
+func (s *Store) OpenSession(ctx context.Context, userID, verified string) (string, error) {
 	var id string
-	err := s.pool.QueryRow(ctx, "INSERT INTO sessions (user_id) VALUES ($1) RETURNING id::text", userID).Scan(&id)
+	err := s.pool.QueryRow(ctx, `INSERT INTO sessions (user_id)
+		SELECT id FROM users WHERE id = $1 AND active AND password_hash = $2 FOR SHARE RETURNING id::text`, userID, verified).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrPasswordChanged
+	}
 	return id, err
 }
 

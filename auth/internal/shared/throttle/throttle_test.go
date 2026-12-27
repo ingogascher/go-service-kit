@@ -89,7 +89,7 @@ func (noUsers) ByName(context.Context, string) (users.User, error) {
 	return users.User{}, users.ErrNotFound
 }
 
-func (noUsers) OpenSession(context.Context, string) (string, error) {
+func (noUsers) OpenSession(context.Context, string, string) (string, error) {
 	return "", errors.New("no sessions")
 }
 

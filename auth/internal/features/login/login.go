@@ -27,7 +27,7 @@ const Event = "auth.login"
 // UserStore is what a login needs of the users (*users.Store): find a user by name, open a session.
 type UserStore interface {
 	ByName(ctx context.Context, name string) (users.User, error)
-	OpenSession(ctx context.Context, userID string) (string, error)
+	OpenSession(ctx context.Context, userID, verified string) (string, error)
 }
 
 // Handler answers POST /auth/login.
@@ -123,7 +123,12 @@ func (h *Handler) passwordMatches(ctx context.Context, req request, addr string,
 // openSession opens a session, issues its token and answers with identity and token.
 func (h *Handler) openSession(w http.ResponseWriter, r *http.Request, user users.User, ownClaims map[string]any) {
 	ctx := r.Context()
-	sessionID, err := h.Users.OpenSession(ctx, user.ID)
+	sessionID, err := h.Users.OpenSession(ctx, user.ID, user.PasswordHash)
+	if errors.Is(err, users.ErrPasswordChanged) {
+		web.Event(ctx, h.Logger, Event, user.ID, web.ResultFailure)
+		jsonhttp.Error(w, http.StatusUnauthorized, "invalid_credentials")
+		return
+	}
 	if err != nil {
 		observability.Error(ctx, h.Logger, "login failed", err)
 		jsonhttp.Error(w, http.StatusServiceUnavailable, "unavailable")
