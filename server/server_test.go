@@ -110,7 +110,7 @@ func TestDefaultReadTimeout(t *testing.T) {
 }
 
 // A request line or header beyond the limit is refused before the handler, so before log and trace: a few dozen of them
-// would otherwise fill the memory of a small service (fundus 001 TC-040).
+// would otherwise fill the memory of a small service (001 TC-040).
 func TestOverlongHeadIsRefusedBeforeTheHandler(t *testing.T) {
 	const allowed, tooLong = 8 << 10, 100 << 10
 	cases := []struct {
