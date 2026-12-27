@@ -29,6 +29,8 @@ type Options struct {
 	Lifetimes Lifetimes
 	// Hasher hashes and verifies passwords (default Argon2id).
 	Hasher Hasher
+	// TestUsers are the test users of the project for the commands seed and seed-large; zero: none.
+	TestUsers TestUsers
 }
 
 // Lifetimes are the lifetime of a token, the idle timeout and the maximum age of a session (tokencheck.Lifetimes): a
