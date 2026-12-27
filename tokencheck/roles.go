@@ -11,10 +11,11 @@ import (
 // roleName is the form of a role name: a–z, 0–9 and "_", starting with a letter.
 var roleName = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 
-// fixedClaims are the claims of every token; an own claim of the project never has one of these names.
-var fixedClaims = []string{"sub", "sid", "name", "role", "iss", "iat", "exp", "nbf", "aud", "jti"}
+// fixedClaims are the claims of the module and the registered ones; an own claim of the project never has one of these names.
+var fixedClaims = []string{"sub", "sid", "name", "role", "iss", "iat", "exp", "nbf", "aud", "jti",
+	"must_change_password"}
 
-// FixedClaim tells whether name is a claim of every token (sub, sid, name, role and the registered ones).
+// FixedClaim tells whether name is a claim of the module (sub, sid, name, role, must_change_password) or a registered one.
 func FixedClaim(name string) bool {
 	for _, c := range fixedClaims {
 		if c == name {

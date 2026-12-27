@@ -132,13 +132,13 @@ func (a Answer) write(w http.ResponseWriter) bool {
 
 // Answers of the fake auth service, as the contract describes them.
 var (
-	userAnna     = map[string]string{"user_id": tokentest.Anna.ID, "name": "anna", "role": "user"}
+	userAnna     = map[string]any{"user_id": tokentest.Anna.ID, "name": "anna", "role": "user", "must_change_password": false}
 	errorInvalid = map[string]string{"error": "invalid_token"}
 )
 
 // SignedIn is the body of a successful login or renewal of anna: her identity, the token and its remaining lifetime.
 func SignedIn(token string) map[string]any {
-	return map[string]any{"user_id": tokentest.Anna.ID, "name": "anna", "role": "user",
+	return map[string]any{"user_id": tokentest.Anna.ID, "name": "anna", "role": "user", "must_change_password": false,
 		"access_token": token, "expires_in": int(tokentest.TokenTTL.Seconds())}
 }
 

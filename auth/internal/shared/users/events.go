@@ -31,16 +31,18 @@ type Outbox interface {
 	Wake()
 }
 
-// recordChange calls the hook of the project and stores the event about the user, both in the transaction of the
-// change: an error of the hook rolls the change back.
-func (s *Store) recordChange(ctx context.Context, tx pgx.Tx, u User, kind string) error {
+// RecordChange calls the hook of the project, once per kind, and stores one event about the user, both in the transaction
+// of the change: an error of the hook rolls the change back.
+func (s *Store) RecordChange(ctx context.Context, tx pgx.Tx, u User, kinds ...string) error {
 	status := "active"
 	if !u.Active {
 		status = "deactivated"
 	}
 	if s.hook != nil {
-		if err := s.hook(ctx, tx, Change{UserID: u.ID, Kind: kind, Role: u.Role, Status: status}); err != nil {
-			return fmt.Errorf("%w: %w", ErrHook, err)
+		for _, kind := range kinds {
+			if err := s.hook(ctx, tx, Change{UserID: u.ID, Kind: kind, Role: u.Role, Status: status}); err != nil {
+				return fmt.Errorf("%w: %w", ErrHook, err)
+			}
 		}
 	}
 	now := time.Now().UTC()

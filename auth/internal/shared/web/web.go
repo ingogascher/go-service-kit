@@ -6,6 +6,8 @@ import (
 	"context"
 	"log/slog"
 
+	"github.com/ingogascher/go-service-kit/tokencheck"
+
 	"github.com/ingogascher/go-service-kit/auth/internal/shared/users"
 )
 
@@ -23,6 +25,11 @@ type User struct {
 // UserOf is the answer body of a stored user.
 func UserOf(u users.User) User {
 	return User{UserID: u.ID, Name: u.Name, Role: string(u.Role), Active: u.Active}
+}
+
+// IdentityOf is the answer body about the signed-in person, from the stored user.
+func IdentityOf(u users.User) tokencheck.IdentityBody {
+	return tokencheck.IdentityBody{UserID: u.ID, Name: u.Name, Role: u.Role, MustChangePassword: u.MustChangePassword}
 }
 
 // Results of a security event.

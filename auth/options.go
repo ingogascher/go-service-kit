@@ -98,6 +98,14 @@ func (o Options) Validate() error {
 	return nil
 }
 
+// hasher is Hasher, or Argon2id without.
+func (o Options) hasher() Hasher {
+	if o.Hasher == nil {
+		return passwords.NewArgon2id()
+	}
+	return o.Hasher
+}
+
 // claimSource delivers the named own claims from Claims.Values on the pool; nil without names.
 func (o Options) claimSource(db DB) tokens.ClaimSource {
 	if len(o.Claims.Names) == 0 {

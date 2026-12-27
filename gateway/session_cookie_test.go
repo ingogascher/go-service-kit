@@ -44,7 +44,7 @@ type sessionCase struct {
 }
 
 func sessionCases() []sessionCase {
-	identity := map[string]any{"user_id": tokentest.Anna.ID, "name": "anna", "role": "user"}
+	identity := map[string]any{"user_id": tokentest.Anna.ID, "name": "anna", "role": "user", "must_change_password": false}
 	refused := map[string]any{"error": "invalid_token"}
 	unavailable := map[string]any{"error": "unavailable"}
 	withToken := support.Answer{Status: http.StatusOK, Body: support.SignedIn(support.T2)}

@@ -15,7 +15,7 @@ import (
 )
 
 // signedInFields are the fields of the answer to a login or renewal, sorted.
-var signedInFields = []string{"access_token", "expires_in", "name", "role", "user_id"}
+var signedInFields = []string{"access_token", "expires_in", "must_change_password", "name", "role", "user_id"}
 
 // endAnnasSession ends the open session of anna.
 func endAnnasSession(t *testing.T, a *support.App) {

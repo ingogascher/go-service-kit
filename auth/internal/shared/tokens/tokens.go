@@ -1,5 +1,5 @@
 // Package tokens issues the access tokens of the auth service: EdDSA (Ed25519) with the key ID in the header and the
-// claims sub, sid, name, role, iss, iat and exp.
+// claims sub, sid, name, role, iss, iat and exp, and must_change_password while the user has a start password.
 package tokens
 
 import (
@@ -49,6 +49,8 @@ type Subject struct {
 	UserID string
 	Name   string
 	Role   tokencheck.Role
+	// MustChangePassword: the user has a start password.
+	MustChangePassword bool
 	// Claims are the own claims of the project (none of the fixed names), added to the token.
 	Claims map[string]any
 }
@@ -82,6 +84,9 @@ func (i *Issuer) Issue(s Subject, sessionID string) (string, time.Time, error) {
 	}
 	c["sub"], c["iss"], c["iat"], c["exp"] = s.UserID, i.issuer, now.Unix(), exp.Unix()
 	c["sid"], c["name"], c["role"] = sessionID, s.Name, string(s.Role)
+	if s.MustChangePassword {
+		c["must_change_password"] = true
+	}
 	token := jwt.NewWithClaims(jwt.SigningMethodEdDSA, c)
 	token.Header["kid"] = i.key.ID
 	raw, err := token.SignedString(i.key.Private)

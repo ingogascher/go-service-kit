@@ -66,10 +66,7 @@ func New(ctx context.Context, getenv func(string) string, logger *slog.Logger, o
 	if err := errors.Join(err, lifeErr, mqErr); err != nil {
 		return nil, err
 	}
-	hasher := opts.Hasher
-	if hasher == nil {
-		hasher = passwords.NewArgon2id()
-	}
+	hasher := opts.hasher()
 	pool, err := postgres.Open(ctx, cfg.databaseURL)
 	if err != nil {
 		return nil, err
@@ -249,16 +246,7 @@ func Run(ctx context.Context, getenv func(string) string, out io.Writer, opts Op
 // Migrate applies the database migrations (command migrate): first the module's, then the project's (opts.Migrations),
 // each with its own bookkeeping.
 func Migrate(ctx context.Context, getenv func(string) string, out io.Writer, opts Options) error {
-	service, err := observability.ServiceFromEnv(getenv)
-	if err != nil {
-		return err
-	}
-	logger := observability.NewLogger(out, service)
-	databaseURL := getenv("DATABASE_URL")
-	if databaseURL == "" {
-		return errors.New("DATABASE_URL is required")
-	}
-	pool, err := postgres.Open(ctx, databaseURL)
+	pool, logger, err := openForCommand(ctx, getenv, out)
 	if err != nil {
 		return err
 	}
@@ -269,6 +257,20 @@ func Migrate(ctx context.Context, getenv func(string) string, out io.Writer, opt
 	}
 	logger.InfoContext(ctx, "migrations applied", "event.name", "db.migrated")
 	return nil
+}
+
+// openForCommand is the database and the log of a command that ends by itself (migrate, seed), from the environment.
+func openForCommand(ctx context.Context, getenv func(string) string, out io.Writer) (*pgxpool.Pool, *slog.Logger, error) {
+	service, err := observability.ServiceFromEnv(getenv)
+	if err != nil {
+		return nil, nil, err
+	}
+	databaseURL := getenv("DATABASE_URL")
+	if databaseURL == "" {
+		return nil, nil, errors.New("DATABASE_URL is required")
+	}
+	pool, err := postgres.Open(ctx, databaseURL)
+	return pool, observability.NewLogger(out, service), err
 }
 
 // checkStoredRoles refuses the start while a user has a role outside the role set; the error names the role, never a

@@ -1,6 +1,6 @@
 // Package usermanagement lets an admin list users, create them (name, role, start password), change their role,
 // deactivate and reactivate them and reset their password. The last active admin can neither be deactivated nor lose
-// the admin role. Deactivating and resetting the password end every session of the user.
+// the admin role. A password an admin sets is a start password: the user has to change it. Deactivating and resetting the password end every session of the user.
 package usermanagement
 
 import (
@@ -164,7 +164,7 @@ func (h *Handlers) ResetPassword(w http.ResponseWriter, r *http.Request) {
 		h.unavailable(w, r, err)
 		return
 	}
-	u, err := h.Users.SetPassword(ctx, target.ID, hash, "")
+	u, err := h.Users.SetStartPassword(ctx, target.ID, hash)
 	h.answer(w, r, EventPasswordReset, u, err)
 }
 

@@ -1,6 +1,7 @@
 // Package gateway is the public entrance of the project: it forwards only the routes of its route list, lets a request
 // through to a service only with a valid token in the cookie (renewing an expired one within the idle timeout at the
-// auth service) and, on a route with roles, only with one of them; it checks the origin of state-changing and upgrade
+// auth service) and, on a route with roles, only with one of them; a person with a start password reaches only the routes
+// to change it; it checks the origin of state-changing and upgrade
 // requests and streams the body up to the limit of the route. The token cookie ends here: a service gets the token as
 // bearer token (or none, Route.WithoutToken), and the gateway alone sets and clears the cookie, from the answers of the
 // auth service to login, renewal and logout. Where one role or a fixed group of roles decides, the

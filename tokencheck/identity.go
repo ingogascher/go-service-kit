@@ -10,11 +10,13 @@ type IdentityBody struct {
 	UserID string `json:"user_id"`
 	Name   string `json:"name"`
 	Role   Role   `json:"role"`
+	// MustChangePassword: the person has a start password and reaches nothing else at the gateway until it is changed.
+	MustChangePassword bool `json:"must_change_password"`
 }
 
 // Body is the identity as answer body.
 func (id Identity) Body() IdentityBody {
-	return IdentityBody{UserID: id.UserID, Name: id.Name, Role: id.Role}
+	return IdentityBody{UserID: id.UserID, Name: id.Name, Role: id.Role, MustChangePassword: id.MustChangePassword}
 }
 
 // TokenBody is the answer body of the auth service to a login or renewal: the identity, the new token and its remaining

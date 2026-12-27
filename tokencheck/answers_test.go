@@ -31,7 +31,7 @@ func get(path string) func(w http.ResponseWriter) {
 	}
 }
 
-// identityWritten: 200, JSON with exactly user ID, name and role.
+// identityWritten: 200, JSON with exactly user ID, name, role and must_change_password.
 func identityWritten(t *testing.T, w *httptest.ResponseRecorder) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("status %d, want 200", w.Code)
@@ -40,8 +40,9 @@ func identityWritten(t *testing.T, w *httptest.ResponseRecorder) {
 	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
 		t.Fatalf("body %q: %v", w.Body.String(), err)
 	}
-	want := map[string]any{"user_id": tokentest.Anna.ID, "name": tokentest.Anna.Name, "role": "user"}
-	if len(body) != len(want) || body["user_id"] != want["user_id"] || body["name"] != want["name"] || body["role"] != want["role"] {
+	want := map[string]any{"user_id": tokentest.Anna.ID, "name": tokentest.Anna.Name, "role": "user", "must_change_password": false}
+	if len(body) != len(want) || body["user_id"] != want["user_id"] || body["name"] != want["name"] || body["role"] != want["role"] ||
+		body["must_change_password"] != want["must_change_password"] {
 		t.Errorf("body %v, want %v", body, want)
 	}
 }

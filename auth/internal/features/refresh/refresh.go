@@ -1,6 +1,6 @@
 // Package refresh renews an access token: only for an existing, open session of an active user within the maximum
-// session age, with a token signed by a known key that expired at most the idle timeout ago. Name and role come
-// from the database.
+// session age, with a token signed by a known key that expired at most the idle timeout ago. Name, role and
+// whether the start password has to be changed come from the database.
 package refresh
 
 import (
@@ -24,6 +24,8 @@ type Session struct {
 	UserName   string
 	UserRole   tokencheck.Role
 	UserActive bool
+	// MustChangePassword: the user has a start password.
+	MustChangePassword bool
 }
 
 // ErrNotFound: the store has no such session.
@@ -96,7 +98,8 @@ func (s *Service) Refresh(ctx context.Context, raw string) (Result, error) {
 	if session.Ended || !session.UserActive || session.UserID != id.UserID || s.now().Sub(session.CreatedAt) > s.rules.MaxAge {
 		return Result{}, ErrRejected
 	}
-	subject := tokens.Subject{UserID: session.UserID, Name: session.UserName, Role: session.UserRole}
+	subject := tokens.Subject{UserID: session.UserID, Name: session.UserName, Role: session.UserRole,
+		MustChangePassword: session.MustChangePassword}
 	if s.claims != nil {
 		if subject.Claims, err = s.claims(ctx, session.UserID); err != nil {
 			return Result{}, fmt.Errorf("refresh: own claims: %w", err)
@@ -108,5 +111,6 @@ func (s *Service) Refresh(ctx context.Context, raw string) (Result, error) {
 	}
 	return Result{Token: token, ExpiresAt: exp, Identity: tokencheck.Identity{
 		UserID: subject.UserID, Name: subject.Name, Role: subject.Role, SessionID: id.SessionID, ExpiresAt: exp,
+		MustChangePassword: subject.MustChangePassword,
 	}}, nil
 }

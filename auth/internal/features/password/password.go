@@ -1,5 +1,5 @@
 // Package password lets a signed-in user change the own password with the current one. Afterwards every other session
-// of the user is ended; the own one stays. A wrong current password counts for the login brake.
+// of the user is ended; the own one stays, and a start password counts as changed. A wrong current password counts for the login brake.
 package password
 
 import (
@@ -20,6 +20,9 @@ import (
 
 // Event is the name of the password change event in the log.
 const Event = "auth.password_changed"
+
+// reasonEqualsCurrent: the new password is the current one.
+const reasonEqualsCurrent = "equals_current"
 
 // Handler answers POST /auth/password (behind tokencheck.RequireRoles).
 type Handler struct {
@@ -68,15 +71,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		jsonhttp.Error(w, http.StatusUnauthorized, "invalid_credentials")
 		return
 	}
-	var rule *passwords.RuleError
-	if err := passwords.Check(h.Rule, user.Name, req.New); errors.As(err, &rule) {
-		web.Event(ctx, h.Logger, Event, user.ID, web.ResultRejected, slog.String("reason", rule.Reason))
-		jsonhttp.ErrorWithReason(w, http.StatusUnprocessableEntity, "invalid_password", rule.Reason)
+	if reason := h.violation(user.Name, req); reason != "" {
+		web.Event(ctx, h.Logger, Event, user.ID, web.ResultRejected, slog.String("reason", reason))
+		jsonhttp.ErrorWithReason(w, http.StatusUnprocessableEntity, "invalid_user", reason)
 		return
 	}
 	hash, err := h.Hasher.Hash(req.New)
 	if err == nil {
-		user, err = h.Users.SetPassword(ctx, user.ID, hash, id.SessionID)
+		user, err = h.Users.ChangePassword(ctx, user.ID, hash, id.SessionID)
 	}
 	if err != nil {
 		observability.Error(ctx, h.Logger, "password change failed", err)
@@ -85,5 +87,17 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	h.Brake.Success(user.Name, addr)
 	web.Event(ctx, h.Logger, Event, user.ID, web.ResultSuccess)
-	jsonhttp.Write(w, http.StatusOK, tokencheck.IdentityBody{UserID: user.ID, Name: user.Name, Role: user.Role})
+	jsonhttp.Write(w, http.StatusOK, web.IdentityOf(user))
+}
+
+// violation is the reason why the new password is refused, "" if it is valid. The current one was verified before.
+func (h *Handler) violation(name string, req request) string {
+	var rule *passwords.RuleError
+	if errors.As(passwords.Check(h.Rule, name, req.New), &rule) {
+		return rule.Reason
+	}
+	if req.New == req.Current {
+		return reasonEqualsCurrent
+	}
+	return ""
 }

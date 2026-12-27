@@ -21,7 +21,7 @@ const statusClientClosedRequest = 499
 // stateChanging are the methods that need the project's origin.
 var stateChanging = map[string]bool{http.MethodPost: true, http.MethodPut: true, http.MethodPatch: true, http.MethodDelete: true}
 
-// routeHandler checks origin, token, roles and body of a request of the route and forwards it; the body streams to
+// routeHandler checks origin, token, start password, roles and body of a request of the route and forwards it; the body streams to
 // the service.
 func (g *Gateway) routeHandler(route Route) http.Handler {
 	limit := g.cfg.MaxBodyBytes
@@ -38,6 +38,10 @@ func (g *Gateway) routeHandler(route Route) http.Handler {
 			var id tokencheck.Identity
 			var ok bool
 			if token, id, ok = g.authenticate(w, r); !ok {
+				return
+			}
+			if id.MustChangePassword && !reachableWithStartPassword(route, r) {
+				jsonhttp.Error(w, http.StatusForbidden, "password_change_required")
 				return
 			}
 			if len(route.Roles) > 0 && !tokencheck.InSet(id.Role, route.Roles) {
@@ -175,21 +179,11 @@ func setAuthorization(r *http.Request, route Route, token string) {
 	}
 }
 
-// stripPrefix removes the path of the prefix route (without its trailing slash) from the path as sent — encoded parts
-// stay encoded — and names it in X-Forwarded-Prefix. The path is the prefix itself: "/". It removes as many segments
-// as the prefix has, not its text: the router matched them decoded, so the client may have encoded them otherwise
-// (/admin/%64oku/a on /admin/doku/).
+// stripPrefix removes the path of the prefix route from the path (pathWithoutPrefix) and names it, without its trailing
+// slash, in X-Forwarded-Prefix.
 func stripPrefix(r *http.Request, routePath string) {
-	prefix := strings.TrimSuffix(routePath, "/")
-	segments := strings.Count(prefix, "/")
-	rest := "/"
-	if parts := strings.SplitN(strings.TrimPrefix(r.URL.EscapedPath(), "/"), "/", segments+1); len(parts) > segments {
-		rest += parts[segments]
-	}
-	if path, err := url.PathUnescape(rest); err == nil {
-		r.URL.Path, r.URL.RawPath = path, rest
-	}
-	r.Header.Set("X-Forwarded-Prefix", prefix)
+	r.URL.Path, r.URL.RawPath = pathWithoutPrefix(r.URL, routePath)
+	r.Header.Set("X-Forwarded-Prefix", strings.TrimSuffix(routePath, "/"))
 }
 
 // reverseProxy forwards to the upstream base URL, keeping path and query.

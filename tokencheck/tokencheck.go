@@ -49,6 +49,9 @@ type Identity struct {
 	Role      Role
 	SessionID string
 	ExpiresAt time.Time
+	// MustChangePassword: the person has not changed the start password yet. The gateway refuses such a request before
+	// it reaches a service; a token without the claim says no.
+	MustChangePassword bool
 	// Claims are the own claims of the project in the token (every claim but the fixed ones), by name.
 	Claims map[string]any
 }
@@ -178,6 +181,8 @@ type claims struct {
 	SessionID string `json:"sid"`
 	Name      string `json:"name"`
 	Role      string `json:"role"`
+	// MustChangePassword is in the token only while it is true.
+	MustChangePassword bool `json:"must_change_password"`
 }
 
 var canonicalUUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
@@ -226,7 +231,8 @@ func identityOf(c claims, set []Role) (Identity, bool) {
 	if !hasRole(role, set) || !canonicalUUID.MatchString(c.Subject) || c.Name == "" || c.SessionID == "" || c.ExpiresAt == nil {
 		return Identity{}, false
 	}
-	return Identity{UserID: c.Subject, Name: c.Name, Role: role, SessionID: c.SessionID, ExpiresAt: c.ExpiresAt.Time}, true
+	return Identity{UserID: c.Subject, Name: c.Name, Role: role, SessionID: c.SessionID, ExpiresAt: c.ExpiresAt.Time,
+		MustChangePassword: c.MustChangePassword}, true
 }
 
 // TokenFromRequest takes the token from the Authorization header (Bearer); a cookie never counts. A header of another

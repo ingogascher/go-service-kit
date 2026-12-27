@@ -300,7 +300,7 @@ func TestTC056_003_AnswersWithoutOwnClaims(t *testing.T) {
 		{"renewal", func(a *support.App) *http.Response { return a.Refresh(support.StandardToken()).Result() }, signedInFields},
 		{"own user", func(a *support.App) *http.Response {
 			return a.Do(http.MethodGet, "/auth/me", nil, support.StandardToken(), "").Result()
-		}, []string{"name", "role", "user_id"}},
+		}, []string{"must_change_password", "name", "role", "user_id"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

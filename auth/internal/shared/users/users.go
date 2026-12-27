@@ -21,6 +21,8 @@ type User struct {
 	Role         tokencheck.Role
 	Active       bool
 	PasswordHash string
+	// MustChangePassword: the password is a start password, one the person did not choose.
+	MustChangePassword bool
 }
 
 // Errors of the store.
@@ -68,7 +70,7 @@ var uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]
 // validID tells whether id can be a key; anything else is never found.
 func validID(id string) bool { return uuidPattern.MatchString(id) }
 
-const userColumns = "id::text, name, role, active, password_hash"
+const userColumns = "id::text, name, role, active, password_hash, must_change_password"
 
 // ActiveAdminsQuery locks the active admins (in the order of their ID, so concurrent changes wait for each other).
 const ActiveAdminsQuery = "SELECT id FROM users WHERE role = 'admin' AND active ORDER BY id FOR UPDATE"
@@ -76,7 +78,7 @@ const ActiveAdminsQuery = "SELECT id FROM users WHERE role = 'admin' AND active 
 func scanUser(row pgx.Row) (User, error) {
 	var u User
 	var role string
-	err := row.Scan(&u.ID, &u.Name, &role, &u.Active, &u.PasswordHash)
+	err := row.Scan(&u.ID, &u.Name, &role, &u.Active, &u.PasswordHash, &u.MustChangePassword)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return User{}, ErrNotFound
 	}
@@ -119,17 +121,26 @@ func (s *Store) List(ctx context.Context) ([]User, error) {
 	})
 }
 
-// Create stores a new active user.
+// Matching are the users with one of the IDs or, regardless of case, one of the names (given in lower case).
+func Matching(ctx context.Context, db DB, ids, names []string) ([]User, error) {
+	rows, err := db.Query(ctx, "SELECT "+userColumns+" FROM users WHERE id = ANY($1::uuid[]) OR lower(name) = ANY($2)", ids, names)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (User, error) { return scanUser(row) })
+}
+
+// Create stores a new active user; the password is a start password.
 func (s *Store) Create(ctx context.Context, name string, role tokencheck.Role, hash string) (User, error) {
 	var u User
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var err error
 		u, err = scanUser(tx.QueryRow(ctx,
-			"INSERT INTO users (name, role, password_hash) VALUES ($1, $2, $3) RETURNING "+userColumns, name, string(role), hash))
+			"INSERT INTO users (name, role, password_hash, must_change_password) VALUES ($1, $2, $3, true) RETURNING "+userColumns, name, string(role), hash))
 		if err != nil {
 			return err
 		}
-		return s.recordChange(ctx, tx, u, ChangeCreated)
+		return s.RecordChange(ctx, tx, u, ChangeCreated)
 	})
 	if nameTaken(err) {
 		return User{}, ErrNameTaken
@@ -162,7 +173,7 @@ func (s *Store) change(ctx context.Context, id string, f func(tx pgx.Tx, u User,
 // changeRecorded is change that also stores the changed user as ChangedEvent in the same transaction; a call without
 // change (f returns errUnchanged) stores nothing, calls no hook and tells changed false.
 func (s *Store) changeRecorded(ctx context.Context, id, kind string, f func(tx pgx.Tx, u User, otherAdmins int) error) (User, bool, error) {
-	u, changed, err := s.lockedChange(ctx, id, f, func(ctx context.Context, tx pgx.Tx, u User) error { return s.recordChange(ctx, tx, u, kind) })
+	u, changed, err := s.lockedChange(ctx, id, f, func(ctx context.Context, tx pgx.Tx, u User) error { return s.RecordChange(ctx, tx, u, kind) })
 	if err == nil && changed {
 		s.sent()
 	}
@@ -247,21 +258,32 @@ func (s *Store) SetActive(ctx context.Context, id string, active bool) (User, bo
 		if active {
 			return nil
 		}
-		return endSessions(ctx, tx, id, "")
+		return EndSessions(ctx, tx, id, "")
 	})
 }
 
-// SetPassword stores a new hash and ends every session of the user except keep ("" none).
-func (s *Store) SetPassword(ctx context.Context, id, hash, keep string) (User, error) {
+// ChangePassword stores the hash of the password the user chose and ends every session of the user except keep.
+func (s *Store) ChangePassword(ctx context.Context, id, hash, keep string) (User, error) {
+	return s.setPassword(ctx, id, hash, false, keep)
+}
+
+// SetStartPassword stores the hash of a password the user has to change and ends every session of the user.
+func (s *Store) SetStartPassword(ctx context.Context, id, hash string) (User, error) {
+	return s.setPassword(ctx, id, hash, true, "")
+}
+
+func (s *Store) setPassword(ctx context.Context, id, hash string, mustChange bool, keep string) (User, error) {
 	return s.change(ctx, id, func(tx pgx.Tx, _ User, _ int) error {
-		if _, err := tx.Exec(ctx, "UPDATE users SET password_hash = $2, updated_at = now() WHERE id = $1", id, hash); err != nil {
+		if _, err := tx.Exec(ctx, "UPDATE users SET password_hash = $2, must_change_password = $3, updated_at = now() WHERE id = $1",
+			id, hash, mustChange); err != nil {
 			return err
 		}
-		return endSessions(ctx, tx, id, keep)
+		return EndSessions(ctx, tx, id, keep)
 	})
 }
 
-func endSessions(ctx context.Context, tx pgx.Tx, userID, keep string) error {
+// EndSessions ends every session of the user except keep ("" none).
+func EndSessions(ctx context.Context, tx pgx.Tx, userID, keep string) error {
 	if keep != "" && validID(keep) {
 		_, err := tx.Exec(ctx, "UPDATE sessions SET ended_at = now() WHERE user_id = $1 AND ended_at IS NULL AND id <> $2", userID, keep)
 		return err
