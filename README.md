@@ -35,7 +35,8 @@ Go-Repo mit der Version aus `go.mod`, sonst mit `@vX.Y.Z`).
 - **Herkunft:** zustandsändernde Anfragen und WebSocket-Verbindungen nimmt das Gateway nur von `PROJECT_URL` an, dazu von den Adressen in
   `GATEWAY_ADDITIONAL_ORIGINS` (durch Komma getrennt, Schema, Host und Port genau wie im Browser), etwa der alten während eines Umzugs. Das
   Compose des Gateways muss die Variable durchreichen. Die Cookies richten sich allein nach `PROJECT_URL`: Ist sie `https`, geht die Anmeldung
-  unter einer weiteren `http`-Adresse nicht. Nach dem Umzug den Eintrag wieder entfernen.
+  unter einer weiteren `http`-Adresse nicht. Beim Umzug auf `https`
+  gehört darum die neue Adresse in `PROJECT_URL` und die alte in die Liste, sonst fehlt dem Cookie Secure. Nach dem Umzug den Eintrag wieder entfernen.
 - **Unnormalisierte Pfade:** der Router des Moduls (`jsonhttp.NewServeMux`, in Gateway, Auth-Service und jedem Service)
   antwortet auf einen Pfad mit leerem Abschnitt (`//`), einem Abschnitt `.` oder `..` (auch prozent-kodiert) oder auf
   die Wurzel eines Teilbaums ohne Schrägstrich (`/notizen` zu `GET /notizen/`) mit 404 `{"error": "not_found"}` statt
