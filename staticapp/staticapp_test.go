@@ -16,6 +16,7 @@ import (
 const (
 	page       = "<!doctype html><title>App</title>"
 	hashedFile = "/main-5XKQ2ABC.js"
+	hashedPart = "/chunk-7x2LAd_t.js"
 	fixedFile  = "/appearance.js"
 	forever    = "public, max-age=31536000, immutable"
 	revalidate = "no-cache"
@@ -27,6 +28,7 @@ func builtApp() fstest.MapFS {
 	return fstest.MapFS{
 		"index.html":        {Data: []byte(page)},
 		hashedFile[1:]:      {Data: []byte(script)},
+		hashedPart[1:]:      {Data: []byte(script)},
 		fixedFile[1:]:       {Data: []byte(script)},
 		"media/icon.svg":    {Data: []byte("<svg/>")},
 		"plan-20261226.txt": {Data: []byte("plan")},
@@ -47,6 +49,7 @@ func TestPagesFilesAndPathsThatAreNeither(t *testing.T) {
 		{"unknown page", http.MethodGet, "/unbekannt", false, http.StatusOK, page, revalidate},
 		{"unknown page below a folder of files", http.MethodGet, "/media/unbekannt", false, http.StatusOK, page, revalidate},
 		{"file with a hash in its name", http.MethodGet, hashedFile, false, http.StatusOK, script, forever},
+		{"part of the app that is loaded later, with a hash of another kind", http.MethodGet, hashedPart, false, http.StatusOK, script, forever},
 		{"file with a hash, compressed", http.MethodGet, hashedFile, true, http.StatusOK, script, forever},
 		{"file without a hash", http.MethodGet, fixedFile, false, http.StatusOK, script, revalidate},
 		{"file with a date in its name", http.MethodGet, "/plan-20261226.txt", false, http.StatusOK, "plan", revalidate},

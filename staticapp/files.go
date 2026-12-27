@@ -25,8 +25,14 @@ const (
 // written in base32.
 var hashedName = regexp.MustCompile(`-([2-7A-Z]{8})\.[0-9a-z.]+$`)
 
+// hashedPart is a part of the app that is loaded later (chunk-7x2LAd_t.js), whose hash the build may write in base64.
+var hashedPart = regexp.MustCompile(`^chunk-[0-9A-Za-z_-]{8}\.js(\.map)?$`)
+
 // isHashed tells whether the name carries a hash; digits alone are a date (plan-20261226.pdf).
 func isHashed(name string) bool {
+	if hashedPart.MatchString(path.Base(name)) {
+		return true
+	}
 	match := hashedName.FindStringSubmatch(name)
 	return match != nil && strings.Trim(match[1], "234567") != ""
 }

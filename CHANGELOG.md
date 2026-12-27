@@ -2,6 +2,13 @@
 
 Je Version: geänderte Migrationen, Wege und Events — oder dass sich nichts davon ändert.
 
+## v0.14.2
+
+`static-app`: Auch Teile einer App, die erst später geladen werden und deren Name einen Hash in Groß- und Kleinbuchstaben trägt
+(`chunk-7x2LAd_t.js`), behält der Browser jetzt dauerhaft. Bisher fragte er sie bei jedem Laden neu an.
+
+- **Migrationen, Wege und Events:** keine Änderung.
+
 ## v0.14.1
 
 **Sicherheit:** Ein gesperrter, herabgestufter oder zurückgesetzter Admin konnte das mit seinem noch gültigen Token selbst rückgängig
