@@ -9,7 +9,7 @@ verdrahtet nur noch: Konfiguration, Routentabelle, Rollen-Set und seine Erweiter
 | Paket | Inhalt |
 |---|---|
 | `gateway` | API-Gateway: Weiterleiten nach Routentabelle, Token-Prüfung, Rolle je Weg, Erneuern, Herkunft, Präfix-Wege, WebSocket, Grenze und Lesezeit je Weg, Client-Adresse; `gateway.Main(gateway.Project{…})` |
-| `auth` | Auth-Service: Login, Erneuern, Logout, eigener Benutzer, Passwort, Benutzerverwaltung, Benutzer-Events; `auth.Main(auth.Options{…})` |
+| `auth` | Auth-Service: Login, Erneuern, Logout, eigener Benutzer, Passwort, Startpasswort, Benutzerverwaltung, Testpersonen, Benutzer-Events; `auth.Main(auth.Options{…})` |
 | `auth/events` | eingebettetes Event-Schema `auth.user_changed.v1` mit Beispielen und Gegenbeispielen |
 | `contracts`, `cmd/contracts` | schreibt die Events des Moduls in die Registry eines Vertrags-Repos (`sync`) bzw. vergleicht (`check`) |
 | `tokencheck` | Token-Prüfung, Routentabelle der Services (`Register`), Rollen-Set; `tokencheck/tokentest` für Tests |
@@ -55,9 +55,9 @@ Go-Repo mit der Version aus `go.mod`, sonst mit `@vX.Y.Z`).
 - **Gateway:** Es nimmt vom Client nur das Cookie; ein `Authorization`-Header des Clients meldet niemanden an und wird durch
   das Token ersetzt. Ein öffentlicher Weg bekommt kein Token, ausgenommen Erneuern und Logout des Auth-Service: Sie bekommen
   das aus dem Cookie, auch ein abgelaufenes. Ausnahmen je Weg: *Wege des Gateways*, `WithoutToken`.
-- **Auth-Service:** Login und Erneuern antworten mit `user_id`, `name`, `role`, `access_token` und `expires_in`
+- **Auth-Service:** Login und Erneuern antworten mit `user_id`, `name`, `role`, `must_change_password`, `access_token` und `expires_in`
   (Restlaufzeit in Sekunden). Diese Antwort ist intern: Das Gateway setzt daraus das Cookie (HttpOnly, SameSite=Lax, Secure
-  bei https, gilt bis Ablauf + Leerlaufzeit) und gibt dem Browser nur `user_id`, `name` und `role`. Fehlt Token oder Ablauf,
+  bei https, gilt bis Ablauf + Leerlaufzeit) und gibt dem Browser nur `user_id`, `name`, `role` und `must_change_password`. Fehlt Token oder Ablauf,
   antwortet es 502, beim stillen Erneuern 503, und das Cookie bleibt. Es löscht das Cookie nach einem Logout und wenn der
   Erneuern-Weg mit 401 antwortet.
 - **Services:** `tokencheck.Register` und `RequireRoles` nehmen das Token nur aus dem Bearer-Header; steht es nur im Cookie,
@@ -311,6 +311,46 @@ err = server.Serve(ctx, logger, server.ListenAddress(os.Getenv), observability.M
 - **Vertrag:** den Weg mit der Antwortart `text/event-stream` beschreiben; `contracttest.API.CheckEventStream` prüft
   Status und Antwortart einer Antwort.
 
+### Startpasswort
+Ein Passwort, das die Person nicht selbst gewählt hat, muss sie ändern: der erste Admin, ein von einem Admin angelegtes Konto, ein von
+einem Admin zurückgesetztes Passwort. Das gilt immer, eine Einstellung dafür gibt es nicht.
+
+- **Kennzeichen:** `must_change_password` steht in den Antworten von Login, Erneuern, `/auth/me` und `/auth/password`, auch in dem, was
+  das Gateway dem Browser gibt. Im Token steht der Claim nur, solange der Zwang gilt; `tokencheck.Identity.MustChangePassword` nennt ihn.
+- **Gateway:** Bis zum Ändern antwortet es auf jedem Weg mit Anmeldung mit 403 `{"error": "password_change_required"}`, vor den
+  Weg-Rollen und ohne den Service zu erreichen. Frei sind `/auth/me`, `/auth/password`, `/auth/refresh` und `/auth/logout` des
+  Auth-Service. Ein Service prüft das Kennzeichen nicht selbst.
+- **Ende der Sperre:** Jedes Erneuern liest das Kennzeichen aus der Datenbank. Nach dem Ändern ruft das Frontend darum
+  `POST /auth/refresh` auf, sonst bleibt es bis zum Ablauf des Tokens gesperrt.
+- **Ablehnung:** Ein neues Passwort, das dem bisherigen gleicht, ist 422 `{"error": "invalid_user", "reason": "equals_current"}`.
+
+### Testpersonen (`auth.Options.TestUsers`, Befehle `seed` und `seed-large`)
+Konten für die Entwicklung mit festen IDs und einem gemeinsamen Passwort. Das Projekt nennt sie, das Modul legt sie an.
+
+```go
+auth.Main(auth.Options{TestUsers: auth.TestUsers{
+	Password: "nur-fuer-die-entwicklung",
+	List: []auth.TestUser{
+		{ID: "11111111-1111-4111-8111-111111111111", Name: "leiterin", Role: tokencheck.RoleAdmin},
+		{ID: "22222222-2222-4222-8222-222222222222", Name: "emil", Role: tokencheck.RoleUser, Deactivated: true},
+	},
+	Large: auth.LargeTestSet{Count: 500, NamePrefix: "person-", Role: tokencheck.RoleUser},
+}})
+```
+
+- **Vorgabe:** keine; ohne Testpersonen enden beide Befehle mit einem Fehler.
+- **`seed`** stellt die Liste her: Fehlende entstehen, Geänderte bekommen Name, Rolle, Sperre und Passwort zurück. Alle anderen Konten
+  bleiben, wie sie sind. **`seed-large`** stellt nur die große Menge her (`person-001` …), zusätzlich zu allem, was da ist.
+- **Umgebung:** Nur wenn `DEPLOYMENT_ENVIRONMENT_NAME` `dev` oder `test` ist, sonst Fehler, ohne zu schreiben. Der Container braucht die
+  Variable selbst, dazu wie `migrate` `DATABASE_URL`, `OTEL_SERVICE_NAME` und `OTEL_RESOURCE_ATTRIBUTES`.
+- **Alles oder nichts:** ein Lauf ist eine Transaktion. Trägt ein anderes Konto den Namen einer Testperson, endet er mit einem Fehler,
+  der den Namen nennt.
+- **Events:** je angelegter oder in Rolle oder Sperre geänderter Testperson eines über den Postausgang, dazu der Hook. Senden tut sie der
+  laufende Auth-Service, spätestens nach `RABBITMQ_RETRY_INTERVAL`, höchstens 100 je Runde. Ein wiederhergestelltes Passwort beendet
+  die Sitzungen der Person, ohne Event.
+- **Ein Hash für alle:** Testpersonen teilen sich den Hash des gemeinsamen Passworts, damit auch 500 in Sekunden entstehen. Konten von
+  Menschen bekommen immer einen eigenen.
+
 ### Eigene Passwortregel (`auth.Options.PasswordRule`)
 - **Vorgabe:** keine; es gelten nur die Passwortregeln (12–128 Zeichen, nicht gleich dem Namen).
 - Die Regel gibt einen Grund (`a–z`, `_`) oder `""` zurück; sie gilt überall, wo die Passwortregeln gelten (eigenes
@@ -328,7 +368,8 @@ err = server.Serve(ctx, logger, server.ListenAddress(os.Getenv), observability.M
 - Ein nicht positiver Wert hält Gateway bzw. Auth-Service an; die Meldung nennt die Einstellung.
 
 ### Eigene Claims (`auth.Options.Claims`)
-- **Vorgabe:** keine; das Token enthält nur `sub`, `sid`, `name`, `role`, `iss`, `iat`, `exp`.
+- **Vorgabe:** keine; das Token enthält nur `sub`, `sid`, `name`, `role`, `iss`, `iat`, `exp` und, solange der Zwang gilt,
+  `must_change_password` (*Startpasswort*).
 - `Names` nennt die Claims, `Values(ctx, db, userID)` liefert sie bei Login und bei jedem Erneuern neu; nur genannte
   kommen ins Token. Ein Name eines festen Claims hält den Start an. Antworten des Auth-Service enthalten sie nie.
 - Kann `Values` nicht liefern: Login bzw. Erneuern antwortet 503; beim Login beginnt keine Sitzung und es zählt nicht
@@ -338,7 +379,7 @@ err = server.Serve(ctx, logger, server.ListenAddress(os.Getenv), observability.M
 ### Hook bei Benutzeränderung (`auth.Options.OnUserChange`)
 - **Vorgabe:** keiner.
 - Aufruf bei jeder Änderung, die ein Benutzer-Event auslöst (angelegt, Rolle, deaktiviert, reaktiviert; auch der erste
-  Admin), mit Benutzer-ID, Art, Rolle und Status, in der Transaktion der Änderung (`auth.DB`). Abgelehnte Änderungen
+  Admin und die Testpersonen, dort einmal je Art, wenn sich Rolle und Sperre zugleich ändern), mit Benutzer-ID, Art, Rolle und Status, in der Transaktion der Änderung (`auth.DB`). Abgelehnte Änderungen
   rufen ihn nicht auf, ebenso wenig ein Aufruf ohne Änderung (Rolle ändern auf die Rolle, die der Benutzer schon hat,
   Deaktivieren eines Deaktivierten, Reaktivieren eines Aktiven: Antwort 200 mit dem Benutzer, ohne Event und Logzeile). Meldet er einen Fehler, findet die Änderung nicht statt: Antwort 500, kein Event; beim ersten
   Admin startet der Auth-Service nicht.

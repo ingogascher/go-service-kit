@@ -2,6 +2,39 @@
 
 Je Version: geänderte Migrationen, Wege und Events — oder dass sich nichts davon ändert.
 
+## v0.14.0
+
+Ein Startpasswort muss geändert werden, dazu Testpersonen für die Entwicklung.
+
+**Bruch:** Der Zwang gilt immer, eine Einstellung zum Abschalten gibt es nicht. Jedes Frontend braucht eine Seite „Neues Passwort“,
+sonst kommt eine Person mit Startpasswort nicht weiter. Jeder Vertrag mit den Antworten zur angemeldeten Person braucht das Feld
+`must_change_password`.
+
+- **Startpasswort** hat, wer sein Passwort nicht selbst gewählt hat: der erste Admin, ein von einem Admin angelegtes Konto und ein
+  Konto, dessen Passwort ein Admin zurückgesetzt hat. Vorhandene Konten und Testpersonen sind nicht betroffen.
+- Bis zum Ändern antwortet das Gateway auf jedem Weg mit Anmeldung mit 403 `password_change_required`, das Ziel erreicht die Anfrage
+  nicht. Frei sind `/auth/me`, `/auth/password`, `/auth/refresh` und `/auth/logout`. Services prüfen es nicht selbst.
+- Das Kennzeichen steht als Claim `must_change_password` im Token, solange der Zwang gilt; ein Token ohne ihn, auch jedes vor dem
+  Update ausgestellte, gilt als „muss nicht ändern“. Jedes Erneuern liest es neu aus der Datenbank.
+- **Testpersonen:** `auth.Options.TestUsers` und die Befehle `seed` und `seed-large` des Auth-Service, nur in den Umgebungen `dev`
+  und `test` (README, *Testpersonen*). Im Code: `auth.SeedTestUsers`, `auth.SeedLargeTestSet`.
+- Code: `tokencheck.Identity` und `tokencheck.IdentityBody` tragen `MustChangePassword`. Ein eigener Claim darf nicht mehr
+  `must_change_password` heißen, sonst startet der Auth-Service nicht.
+- **Migrationen:** `0005_must_change_password.sql`, je Konto das Kennzeichen, vorhandene Konten ohne Zwang.
+- **Wege:** `POST /auth/login`, `POST /auth/refresh`, `GET /auth/me` und `POST /auth/password` antworten zusätzlich mit
+  `must_change_password`, am Gateway ebenso. `POST /auth/password` lehnt ein neues Passwort, das dem bisherigen gleicht, mit
+  `equals_current` ab; verletzt das neue Passwort eine Regel, heißt der Fehler dort jetzt `invalid_user` wie im Vertrag (bisher
+  `invalid_password`), Status 422 und Grund bleiben.
+- **Events:** keine Änderung am Schema. Eine Testperson, die angelegt oder in Rolle oder Sperre geändert wird, löst
+  `auth.user_changed.v1` aus, wie eine Änderung durch einen Admin.
+
+### Umstieg
+1. Im Vertrag `must_change_password` (boolean, immer vorhanden) in die Antworten von Login, Erneuern, `/auth/me` und `/auth/password`
+   aufnehmen.
+2. Im Frontend die Seite „Neues Passwort“ ergänzen: zeigen, solange `must_change_password` wahr ist oder eine Antwort 403
+   `password_change_required` kommt; nach dem Ändern `POST /auth/refresh` aufrufen, erst das neue Token hebt die Sperre auf.
+3. Auth-Service und Gateway zusammen ausliefern, der Befehl `migrate` läuft vorher.
+
 ## v0.13.1
 
 - `server`: Anfragezeile und Header einer Anfrage sind zusammen auf 16 KB begrenzt, darüber antwortet der Server mit 431. Bisher galt
