@@ -20,14 +20,19 @@ const shortReadTimeout = time.Second
 const answerWait = 5 * time.Second
 
 // upgradeGateway is the gateway in the server of the module (read timeout F) with the routes GET /live/ (role admin)
-// and GET /offen/ (public) to a fake service that switches the connection; it returns the address and the fake.
-func upgradeGateway(t *testing.T) (string, *support.UpgradeFake) {
+// and GET /offen/ (public) to a fake service that switches the connection; change adapts its configuration. It returns the address and the fake.
+func upgradeGateway(t *testing.T, change ...func(*gateway.Config)) (string, *support.UpgradeFake) {
 	t.Helper()
 	fake := support.NewUpgradeFake(t)
 	s := support.NewGateway(t, support.WithRoutes(
 		gateway.Route{Method: http.MethodGet, Path: "/live/", Upstream: support.UpstreamService, Roles: []tokencheck.Role{tokencheck.RoleAdmin}},
 		gateway.Route{Method: http.MethodGet, Path: "/offen/", Upstream: support.UpstreamService, Public: true},
-	), support.WithConfig(func(c *gateway.Config) { c.Upstreams[support.UpstreamService] = mustParse(t, fake.Server.URL) }))
+	), support.WithConfig(func(c *gateway.Config) {
+		c.Upstreams[support.UpstreamService] = mustParse(t, fake.Server.URL)
+		for _, f := range change {
+			f(c)
+		}
+	}))
 	srv := server.New(s.Handler)
 	srv.ReadTimeout = shortReadTimeout
 	return support.Listen(t, srv), fake

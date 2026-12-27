@@ -30,6 +30,9 @@ const UpstreamAuth = "auth-service"
 type Config struct {
 	// ProjectURL is the public address of the project (scheme://host[:port]); origin check and Secure follow it.
 	ProjectURL *url.URL
+	// AdditionalOrigins are further addresses (scheme://host[:port]) state-changing and upgrade requests may come from,
+	// e.g. the former one while a project moves. The cookies follow ProjectURL alone.
+	AdditionalOrigins []*url.URL
 	// Upstreams maps the service names of the route list to their internal base URLs.
 	Upstreams map[string]*url.URL
 	// Issuer of the tokens.
