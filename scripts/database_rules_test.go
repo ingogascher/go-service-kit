@@ -82,8 +82,8 @@ func TestTC050_001_DatabaseOnlyThroughTheORMInRepositories(t *testing.T) {
 		}
 	}
 
-	// when: the gate step policy runs
-	cmd := exec.Command("sh", policyScript) //nolint:gosec // G204: the script of the repository
+	// when: the gate step database-policy runs
+	cmd := exec.Command("sh", "scripts/gate.sh", "database-policy")
 	cmd.Dir = dir
 	out, err := cmd.CombinedOutput()
 

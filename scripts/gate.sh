@@ -88,6 +88,8 @@ case $step in
         golangci-lint run --enable-only dupl ./... ;;
     policy)
         scripts/policy.sh ;;
+    database-policy)
+        go run ./cmd/policy ;;
     systempakete)
         scripts/pruefe-systempakete.sh "$ROOT" ;;
     deps-audit)

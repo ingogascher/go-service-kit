@@ -2,7 +2,7 @@
 #
 #   quality    = cs → audit → tests   (billig vor teuer; make bricht beim ersten Fehler ab)
 #   quality-ci = dasselbe Gate, wie es die CI fährt: veraltete Abhängigkeiten warnen nur
-#   cs-fast    = Formatierung, eigene Regeln, Systempakete und Benutzer — ohne Linter, die schnelle Prüfung
+#   cs-fast    = Formatierung, eigene Regeln, Systempakete und Benutzer — ohne Kompilieren, die schnelle Prüfung
 #
 # Alles läuft im Dev-Container (`dev-up`, docker-compose.dev.yml), nie mit der lokalen Toolchain. Die Integrationstests
 # laufen gegen die Wegwerf-Datenbank und den Wegwerf-Broker daneben.
@@ -37,7 +37,7 @@ DEV_ENV := DEV_UID=$$(id -u) DEV_GID=$$(id -g) DEV_GIT_DIR=$$(git rev-parse --ab
 GATE := $(DEV_EXEC) env GATE_CI="$(GATE_CI)" COVERAGE_MIN=$(COVERAGE_MIN) scripts/gate.sh
 
 .PHONY: help quality quality-ci cs cs-fast audit tests lint format typecheck complexity dead-code duplication \
-	policy systempakete test-namen deps-audit secrets outdated test-unit test-integration test-contract coverage \
+	policy database-policy systempakete test-namen deps-audit secrets outdated test-unit test-integration test-contract coverage \
 	dev-ensure dev-up dev-down dev-shell
 
 help: ## Diese Hilfe
@@ -51,12 +51,12 @@ quality: cs audit tests ## Komplettes Gate — vor jedem Push und jedem Tag
 quality-ci: export GATE_CI := 1
 quality-ci: cs audit tests ## Dasselbe Gate, wie es die CI fährt (outdated nur Warnung)
 
-cs-fast: dev-ensure test-namen ## Ohne Linter: Formatierung, eigene Regeln, Systempakete, Benutzer der Container, Namen je Clone
+cs-fast: dev-ensure test-namen ## Ohne Kompilieren: Formatierung, eigene Regeln, Systempakete, Benutzer der Container, Namen je Clone
 	@$(GATE) fmt-check
 	@$(GATE) policy
 	@$(GATE) systempakete
 
-cs: lint typecheck complexity dead-code duplication policy systempakete ## Statische Prüfung
+cs: lint typecheck complexity dead-code duplication policy database-policy systempakete ## Statische Prüfung
 
 lint: dev-ensure ## golangci-lint (inkl. Formatierung, prüfen statt umschreiben), shellcheck über die Skripte
 	@$(GATE) lint
@@ -76,8 +76,11 @@ dead-code: dev-ensure ## Ungenutzter Code (unused)
 duplication: dev-ensure ## Copy-Paste-Erkennung (dupl)
 	@$(GATE) duplication
 
-policy: dev-ensure ## Eigene Regeln (scripts/policy.sh): keine Werte eines Projekts im Modul, Datenbank nur über das ORM in Repositories
+policy: dev-ensure ## Eigene Regeln (scripts/policy.sh): keine Werte eines Projekts im Modul
 	@$(GATE) policy
+
+database-policy: dev-ensure ## Datenbank nur über das ORM und nur in Repositories (cmd/policy; wertet Typen aus, darum nicht in cs-fast)
+	@$(GATE) database-policy
 
 systempakete: dev-ensure ## Dockerfiles und Compose: Systempakete aktuell, Debian = trixie, kein root
 	@$(GATE) systempakete
