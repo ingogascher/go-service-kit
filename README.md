@@ -269,6 +269,7 @@ func handle(ctx context.Context, d messaging.Delivery) error {          // Empf�
   einem öffentlichen Weg, ohne Anfrage oder wenn nur das Gateway das Token prüft, trägt das Event keinen.
 - **Empfänger:** Ein Event, das im Handler mit dessen Kontext entsteht, trägt den Benutzer weiter, ebenso trägt es keinen, wenn das
   empfangene keinen hat. Das Recht prüft der Empfänger selbst anhand der Rolle; ohne Benutzer fehlt es.
+  Ausnahme sind die Events des Auth-Service: Ist der Admin inzwischen gelöscht, kommen sie ohne Benutzer an und gelten trotzdem.
 - **Bleibt gleich** im Postausgang, bei jedem erneuten Versuch und nach der Rückgabe aus der Dead-Letter-Queue, auch wenn das Token
   inzwischen abgelaufen ist. Es gilt die Rolle beim Auslösen.
 - **Form:** zwei Header der Nachricht, `x-user-id` (UUID) und `x-user-role` (Rollenname), beide als Text. Ohne Benutzer fehlen beide;
@@ -369,8 +370,12 @@ Ein Admin löscht ein Konto sofort und endgültig, samt Sitzungen; der Name ist 
 - **Meldung:** Andere Services erfahren es über `auth.user_deleted.v1` mit ID und Zeitpunkt, gespeichert in derselben Transaktion. Wer Daten zu der Person
   hält, löscht sie dann. Ist RabbitMQ nicht erreichbar, folgt die Meldung später.
 - **Wartende Events:** `auth.user_changed.v1` über die Person, die noch nicht gesendet sind, entfallen. Hat sie als Admin andere wartende Events ausgelöst, gehen
-  diese ohne ihren Benutzer hinaus. Wird gerade eines gesendet, wartet das Löschen darauf; nach der Meldung kommt keine Änderung mehr.
-- **Kein Hook:** `auth.Options.OnUserChange` wird beim Löschen nicht aufgerufen. Eigene Daten eines Projekts am Konto löscht das Modul nicht.
+  diese ohne ihren Benutzer hinaus. Wird gerade eines gesendet, wartet das Löschen darauf; gesendet wird
+  nach der Meldung keine Änderung mehr.
+- **Empfänger:** Jedes Event hat dort seine eigene Queue. Eine Änderung, die nach einem Fehler wiederholt wird, kann darum nach der Meldung ankommen.
+  Wer aus `auth.user_changed.v1` Daten anlegt, merkt sich die IDs gelöschter Personen und übergeht spätere Änderungen zu ihnen.
+- **Kein Hook:** `auth.Options.OnUserChange` wird beim Löschen nicht aufgerufen. Eigene Tabellen eines Projekts mit Daten zum Konto brauchen einen
+  Fremdschlüssel auf `users` mit `ON DELETE CASCADE`. Ohne `CASCADE` scheitert das Löschen (503), ohne Fremdschlüssel bleiben die Daten liegen.
 - **Einrichten:** den Weg in die Routentabelle des Gateways eintragen und das Event in die Registry (`cmd/contracts sync`).
 
 ### Testpersonen (`auth.Options.TestUsers`, Befehle `seed` und `seed-large`)

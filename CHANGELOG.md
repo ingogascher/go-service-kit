@@ -12,7 +12,10 @@ Umstieg:
 2. **Registry:** im Vertrags-Repo `go run github.com/ingogascher/go-service-kit/cmd/contracts@v0.17.0 sync <registry>` ausführen; das trägt `auth.user_deleted.v1` ein, vorhandene
    Empfänger bleiben. Danach die Rechte in RabbitMQ neu aufbauen (`rabbitmq-setup`), sonst darf der Auth-Service das Event nicht senden.
 3. **Vertrag:** den neuen Weg und 503 bei `/auth/me` aufnehmen. Ein Frontend behandelt 503 dort als „nicht feststellbar“, nicht als abgemeldet.
-4. **Empfänger:** Services mit Daten zu einer Person löschen sie bei `auth.user_deleted.v1`. Der Hook `auth.Options.OnUserChange` wird beim Löschen nicht aufgerufen.
+4. **Empfänger:** Services mit Daten zu einer Person löschen sie bei `auth.user_deleted.v1`. Legen sie aus `auth.user_changed.v1` Daten an,
+   merken sie sich die gelöschten IDs, denn eine wiederholte Änderung kann später ankommen. `auth.user_changed.v1` ohne Benutzer nicht ablehnen.
+5. **Eigene Tabellen in der Auth-Datenbank:** Fremdschlüssel auf `users` brauchen `ON DELETE CASCADE`, sonst scheitert das Löschen. Der Hook
+   `auth.Options.OnUserChange` wird beim Löschen nicht aufgerufen.
 
 - **Migrationen:** keine Änderung.
 - **Wege:** neu `DELETE /auth/users/{id}` (nur Admin): 204, sonst 401, 403, 404, 409 `last_admin` oder 503. `GET /auth/me` antwortet mit 401, sobald das Konto gelöscht oder gesperrt,
