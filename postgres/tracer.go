@@ -26,10 +26,8 @@ type callTracer struct {
 }
 
 var (
-	_ pgx.QueryTracer    = (*callTracer)(nil)
-	_ pgx.BatchTracer    = (*callTracer)(nil)
-	_ pgx.CopyFromTracer = (*callTracer)(nil)
-	_ pgx.ConnectTracer  = (*callTracer)(nil)
+	_ pgx.QueryTracer   = (*callTracer)(nil)
+	_ pgx.ConnectTracer = (*callTracer)(nil)
 )
 
 func newCallTracer(cfg *pgx.ConnConfig) *callTracer {
@@ -48,13 +46,14 @@ func (t *callTracer) start(ctx context.Context, operation string) context.Contex
 	return ctx
 }
 
-// markFailed marks the span of the call in ctx as failed, with the SQLSTATE or the type of the error instead of its
+// end ends the span of the call in ctx, a failed one marked with the SQLSTATE or the type of the error instead of its
 // message.
-func markFailed(ctx context.Context, err error) {
+func end(ctx context.Context, err error) {
+	span := trace.SpanFromContext(ctx)
+	defer span.End()
 	if err == nil {
 		return
 	}
-	span := trace.SpanFromContext(ctx)
 	kind := fmt.Sprintf("%T", err)
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {
@@ -63,12 +62,6 @@ func markFailed(ctx context.Context, err error) {
 	}
 	span.SetAttributes(semconv.ErrorTypeKey.String(kind))
 	span.SetStatus(codes.Error, kind)
-}
-
-// end ends the span of the call in ctx.
-func end(ctx context.Context, err error) {
-	markFailed(ctx, err)
-	trace.SpanFromContext(ctx).End()
 }
 
 // leadingKeyword is the first word of a statement.
@@ -119,31 +112,6 @@ func (t *callTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.
 
 // TraceQueryEnd ends the span of a Query, QueryRow or Exec.
 func (t *callTracer) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
-	end(ctx, data.Err)
-}
-
-// TraceBatchStart starts the span of a batch: one call to the database, whatever the number of its statements.
-func (t *callTracer) TraceBatchStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceBatchStartData) context.Context {
-	return t.start(ctx, "BATCH")
-}
-
-// TraceBatchQuery marks the batch as failed when one of its statements failed.
-func (t *callTracer) TraceBatchQuery(ctx context.Context, _ *pgx.Conn, data pgx.TraceBatchQueryData) {
-	markFailed(ctx, data.Err)
-}
-
-// TraceBatchEnd ends the span of a batch.
-func (t *callTracer) TraceBatchEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceBatchEndData) {
-	end(ctx, data.Err)
-}
-
-// TraceCopyFromStart starts the span of a CopyFrom.
-func (t *callTracer) TraceCopyFromStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceCopyFromStartData) context.Context {
-	return t.start(ctx, "COPY")
-}
-
-// TraceCopyFromEnd ends the span of a CopyFrom.
-func (t *callTracer) TraceCopyFromEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceCopyFromEndData) {
 	end(ctx, data.Err)
 }
 
