@@ -11,8 +11,8 @@ import (
 )
 
 // Main is the command of the auth service of a project with its options: serve (the default), migrate (the database
-// migrations of the module and then of the project), schema (the data model after them as JSON, for the overview), seed and seed-large (the test users of the project, only in dev and
-// test) or healthcheck (the health endpoint).
+// migrations of the module and then of the project), schema (the data model after them as JSON, for the overview), seed
+// and seed-large (the test users of the project, only in dev and test) or healthcheck (the health endpoint).
 func Main(opts Options) {
 	command := "serve"
 	if len(os.Args) > 1 {

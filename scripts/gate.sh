@@ -105,8 +105,12 @@ case $step in
         exit 1 ;;
     test-unit)
         unset TEST_DATABASE_URL
+        status=0
         # shellcheck disable=SC2046  # Paketliste
-        test_run unit $(go list ./... | grep -v -e /messaging/integration -e /live/integration) ;;
+        test_run unit $(go list ./... | grep -v -e /auth/tests/ -e /messaging/integration -e /live/integration) || status=1
+        # für sich: sie messen Zeiten, die unter der Last anderer Pakete schwanken
+        test_run sqlite -p 1 ./auth/tests/... || status=1
+        exit "$status" ;;
     test-integration)
         # shellcheck disable=SC2086  # Paketliste
         test_run integration -p 1 -tags integration $INTEGRATION || exit 1
@@ -123,7 +127,7 @@ case $step in
             exit 1
         done
         dirs=""
-        for l in unit integration broker contract; do
+        for l in unit sqlite integration broker contract; do
             [ -d "$COVER/$l" ] && [ -n "$(ls -A "$COVER/$l")" ] && dirs="$dirs${dirs:+,}$COVER/$l"
         done
         [ -n "$dirs" ] || { echo "coverage: keine Abdeckungsdaten — erst die Tests" >&2; exit 1; }
