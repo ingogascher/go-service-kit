@@ -139,11 +139,21 @@ func (s *Store) Create(ctx context.Context, name string, role tokencheck.Role, h
 // errUnchanged: the user already is as the change wants (a call without change); nothing is written.
 var errUnchanged = errors.New("users: unchanged")
 
+// changeRecorded is change that also records the change in the same transaction (RecordChange); a call without change
+// records nothing.
+func (s *Store) changeRecorded(ctx context.Context, id, kind string, edit func(tx *gorm.DB, u *User, otherAdmins int) error) (User, bool, error) {
+	u, changed, err := s.change(ctx, id, edit, func(tx *gorm.DB, u User) error { return s.RecordChange(ctx, tx, u, kind) })
+	if err == nil && changed {
+		s.sent()
+	}
+	return u, changed, err
+}
+
 // change edits the user in one transaction: edit gets the locked user and the number of other active admins, what it
-// changes is saved. With a kind, the change is recorded in the same transaction (RecordChange). When edit returns
-// errUnchanged nothing is saved or recorded and changed is false. A second change of the same user waits for the lock
-// and then sees the first one.
-func (s *Store) change(ctx context.Context, id, kind string, edit func(tx *gorm.DB, u *User, otherAdmins int) error) (u User, changed bool, err error) {
+// changes is saved, then after runs (nil: nothing more to do). When edit returns errUnchanged nothing is saved, after
+// does not run and changed is false. A second change of the same user waits for the lock and then sees the first one.
+func (s *Store) change(ctx context.Context, id string, edit func(tx *gorm.DB, u *User, otherAdmins int) error,
+	after func(tx *gorm.DB, u User) error) (u User, changed bool, err error) {
 	id, ok := CanonicalID(id)
 	if !ok {
 		return User{}, false, ErrNotFound
@@ -167,19 +177,16 @@ func (s *Store) change(ctx context.Context, id, kind string, edit func(tx *gorm.
 			return err
 		}
 		u.UpdatedAt = time.Now().UTC()
-		if err := repository.Save(ctx, u); err != nil || kind == "" {
+		if err := repository.Save(ctx, u); err != nil || after == nil {
 			return err
 		}
-		return s.RecordChange(ctx, tx, u, kind)
+		return after(tx, u)
 	})
 	if errors.Is(err, errUnchanged) {
 		return u, false, nil
 	}
 	if err != nil {
 		return User{}, false, err
-	}
-	if kind != "" {
-		s.sent()
 	}
 	return u, true, nil
 }
@@ -192,7 +199,7 @@ func lastAdmin(u *User, others int) bool {
 // SetRole changes the role; the sessions stay open (the next renewal carries the new role). changed is false when the
 // user already has the role: nothing is written, no hook, no event.
 func (s *Store) SetRole(ctx context.Context, id string, role tokencheck.Role) (User, bool, error) {
-	return s.change(ctx, id, ChangeRole, func(_ *gorm.DB, u *User, others int) error {
+	return s.changeRecorded(ctx, id, ChangeRole, func(_ *gorm.DB, u *User, others int) error {
 		if u.Role == role {
 			return errUnchanged
 		}
@@ -211,7 +218,7 @@ func (s *Store) SetActive(ctx context.Context, id string, active bool) (User, bo
 	if active {
 		kind = ChangeReactivated
 	}
-	return s.change(ctx, id, kind, func(tx *gorm.DB, u *User, others int) error {
+	return s.changeRecorded(ctx, id, kind, func(tx *gorm.DB, u *User, others int) error {
 		if u.Active == active {
 			return errUnchanged
 		}
@@ -230,20 +237,20 @@ func (s *Store) SetActive(ctx context.Context, id string, active bool) (User, bo
 // ErrPasswordChanged if the stored hash is no longer verified, the one the current password was checked against:
 // a reset by an admin meanwhile wins.
 func (s *Store) ChangePassword(ctx context.Context, id, verified, hash, keep string) (User, error) {
-	u, _, err := s.change(ctx, id, "", func(tx *gorm.DB, u *User, _ int) error {
+	u, _, err := s.change(ctx, id, func(tx *gorm.DB, u *User, _ int) error {
 		if u.PasswordHash != verified {
 			return ErrPasswordChanged
 		}
 		return storePassword(ctx, tx, u, hash, false, keep)
-	})
+	}, nil)
 	return u, err
 }
 
 // SetStartPassword stores the hash of a password the user has to change and ends every session of the user.
 func (s *Store) SetStartPassword(ctx context.Context, id, hash string) (User, error) {
-	u, _, err := s.change(ctx, id, "", func(tx *gorm.DB, u *User, _ int) error {
+	u, _, err := s.change(ctx, id, func(tx *gorm.DB, u *User, _ int) error {
 		return storePassword(ctx, tx, u, hash, true, "")
-	})
+	}, nil)
 	return u, err
 }
 

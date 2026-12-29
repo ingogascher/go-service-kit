@@ -2,6 +2,11 @@
 
 Je Version: geänderte Migrationen, Wege und Events — oder dass sich nichts davon ändert.
 
+## v0.16.1
+
+Die Übersicht nennt beim Ändern des eigenen Passworts nicht mehr fälschlich das Event `auth.user_changed.v1`; gesendet wurde es dort nie.
+Migrationen, Wege und Events: keine Änderung, nach dem Update genügt `make docs`.
+
 ## v0.16.0
 
 Auth-Service und Events greifen nur noch über das ORM GORM auf die Datenbank zu, ohne SQL als Text. Schnelle Tests laufen auf SQLite, ohne
