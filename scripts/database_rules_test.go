@@ -39,6 +39,7 @@ func databaseRuleCases() []databaseRuleCase {
 	const (
 		query   = "package x\n\nimport \"gorm.io/gorm\"\n\nfunc names(db *gorm.DB) ([]string, error) {\n\tvar names []string\n\treturn names, %s\n}\n"
 		imports = "package x\n\nimport (\n\t%s\n)\n"
+		columns = "package x\n\nimport (\n\t\"gorm.io/gorm\"\n\t\"gorm.io/gorm/clause\"\n)\n\nfunc sorted(db *gorm.DB) *gorm.DB {\n\treturn %s\n}\n"
 		allow   = " // policy: " + "allow"
 	)
 	raw := `db.Raw("SELECT name FROM things").Scan(&names).Error`
@@ -56,6 +57,8 @@ func databaseRuleCases() []databaseRuleCase {
 		{"exception with a reason", "name_repository.go", raw + allow + " — reads the catalog of the test", query, false},
 		{"exception without a reason", "name_repository.go", raw + allow, query, true},
 		{"SQL as text in a test", "names_test.go", raw, query, true},
+		{"composed text in an order", "name_repository.go", `db.Table("things").Order(names[0] + " desc").Pluck("name", &names).Error`, query, true},
+		{"column as raw text", "name_repository.go", `db.Order(clause.OrderByColumn{Column: clause.Column{Name: "lower(name)", Raw: true}})`, columns, true},
 	}
 }
 
