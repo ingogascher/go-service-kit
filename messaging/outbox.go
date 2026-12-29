@@ -37,7 +37,8 @@ func (o *Outbox) Add(ctx context.Context, tx *gorm.DB, e Event) error {
 
 // Forget removes a deleted user from the waiting events, in the transaction tx of the deletion: the events isAbout picks
 // are not sent any more, the others stay in their place and no longer name the user who caused them. An event that is
-// being sent right now is locked by Run, so tx waits until it is out: an event stored after Forget always follows it.
+// being sent right now is locked by Run, so tx waits until it is out, or fails after the limit of a query:
+// an event stored after Forget always follows it.
 func (o *Outbox) Forget(ctx context.Context, tx *gorm.DB, userID string, isAbout func(Event) bool) error {
 	waiting := outboxRepository{db: tx}
 	events, err := waiting.all(ctx)

@@ -5,7 +5,7 @@ Je Version: geänderte Migrationen, Wege und Events — oder dass sich nichts da
 ## v0.18.0
 
 Eine Datenbankabfrage bricht nach 3 Sekunden ab, auch wenn sie auf eine Sperre wartet, ebenso der Aufbau einer Verbindung. Der Wert ist fest. Der Auth-Service
-antwortet dann mit 503 wie bisher bei jedem Fehler der Datenbank. SQLite hat keine Grenze.
+antwortet dann wie bisher bei jedem Fehler der Datenbank mit 503, bei einem Fehler im Hook des Projekts mit 500. SQLite hat keine Grenze.
 
 Umstieg: Ein Projekt mit eigenen Abfragen, die länger dauern, teilt sie auf.
 
