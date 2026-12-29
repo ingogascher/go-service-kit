@@ -181,12 +181,13 @@ func TestTC002_020_NameOfATestUserTaken(t *testing.T) {
 func TestTC002_020_LastAdminStays(t *testing.T) {
 	// given: dora, a user in the list, is the only active admin; the list names no admin
 	env, db, _ := support.Prepare(t, support.WithoutUsers(), support.WithEnv(environmentName, "test"))
-	for _, u := range []auth.TestUser{leiterin, emil, dora} {
-		role := tokencheck.RoleUser
-		if u.ID == dora.ID {
-			role = tokencheck.RoleAdmin
+	insertTestUsers(t, db)
+	for id, role := range map[string]tokencheck.Role{leiterin.ID: tokencheck.RoleUser, dora.ID: tokencheck.RoleAdmin} {
+		u := userByID(t, &support.App{DB: db}, id)
+		u.Role = role
+		if err := users.NewUserRepository(db.DB).Save(context.Background(), u); err != nil {
+			t.Fatalf("given: %v", err)
 		}
-		support.InsertUser(t, db, users.User{ID: u.ID, Name: u.Name, Role: role, Active: !u.Deactivated, PasswordHash: "kein-hash"})
 	}
 	before := storedText(t, db)
 	list := testUsers()

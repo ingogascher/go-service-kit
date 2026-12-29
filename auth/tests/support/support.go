@@ -116,21 +116,29 @@ func SeedUsers(t *testing.T, db *Database, us []tokentest.User) {
 	}
 }
 
-// InsertUser inserts the user, created now.
+// InsertUser inserts the user, created now; the ID must be new.
 func InsertUser(t *testing.T, db *Database, u users.User) {
 	t.Helper()
 	u.CreatedAt = time.Now().UTC()
 	u.UpdatedAt = u.CreatedAt
-	if err := users.NewUserRepository(db.DB).Save(context.Background(), u); err != nil {
+	stored := users.NewUserRepository(db.DB)
+	if _, found, err := stored.ByKey(context.Background(), u.ID); err != nil || found {
+		t.Fatalf("given: user %s: the ID %s is there: %t (%v)", u.Name, u.ID, found, err)
+	}
+	if err := stored.Save(context.Background(), u); err != nil {
 		t.Fatalf("given: user %s: %v", u.Name, err)
 	}
 }
 
-// OpenSession inserts an open session of the user, created at the given time.
+// OpenSession inserts an open session of the user, created at the given time; the ID must be new.
 func OpenSession(t *testing.T, db *Database, userID, sessionID string, createdAt time.Time) {
 	t.Helper()
 	session := users.Session{ID: sessionID, UserID: userID, CreatedAt: createdAt.UTC()}
-	if err := users.NewSessionRepository(db.DB).Save(context.Background(), session); err != nil {
+	stored := users.NewSessionRepository(db.DB)
+	if _, found, err := stored.ByKey(context.Background(), sessionID); err != nil || found {
+		t.Fatalf("given: session: the ID %s is there: %t (%v)", sessionID, found, err)
+	}
+	if err := stored.Save(context.Background(), session); err != nil {
 		t.Fatalf("given: session: %v", err)
 	}
 }
