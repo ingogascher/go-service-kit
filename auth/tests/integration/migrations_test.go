@@ -51,6 +51,16 @@ func stockBeforeStartPasswords(t *testing.T, db *gorm.DB) {
 	}
 }
 
+// databaseWith is an empty database, or one with the stock (nil: none).
+func databaseWith(t *testing.T, stock func(*testing.T, *gorm.DB)) *gorm.DB {
+	t.Helper()
+	db := databasetest.Empty(t, databasetest.URL(t))
+	if stock != nil {
+		stock(t, db)
+	}
+	return db
+}
+
 // columnsOf are the names of the columns of the table (none if it does not exist).
 func columnsOf(t *testing.T, db *gorm.DB, table string) []string {
 	t.Helper()
@@ -120,10 +130,7 @@ func TestTC050_010_ModuleFirstBookedApart(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			// given: an empty database or the stock of the case, the migrations of module and project of the case
-			db := databasetest.Empty(t, databasetest.URL(t))
-			if tc.stock != nil {
-				tc.stock(t, db)
-			}
+			db := databaseWith(t, tc.stock)
 			columns := columnsOf(t, db, "users")
 
 			// when: the migrations run

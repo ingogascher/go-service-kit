@@ -1,6 +1,7 @@
 package migrations
 
 import (
+	"errors"
 	"strings"
 	"time"
 
@@ -39,12 +40,31 @@ func (session0001) TableName() string { return "sessions" }
 // the column types of that time, which stay: it only adds the name in lower case.
 func usersSessionsOutbox(tx *gorm.DB) error {
 	if tx.Migrator().HasTable(&user0001{}) {
+		if !isOfVersion015(tx) {
+			return errors.New("the database is older than v0.14.0: update to v0.15.1 first and start it once")
+		}
 		return addNameKey(tx)
 	}
 	if err := tx.Migrator().CreateTable(&user0001{}, &session0001{}); err != nil {
 		return err
 	}
 	return messaging.CreateOutboxTable(tx)
+}
+
+// isOfVersion015: the tables have the columns of v0.14.0 to v0.15.1.
+func isOfVersion015(tx *gorm.DB) bool {
+	for table, columns := range map[string][]string{
+		"users":               {"id", "name", "role", "active", "password_hash", "must_change_password", "created_at", "updated_at"},
+		"sessions":            {"id", "user_id", "created_at", "ended_at"},
+		messaging.OutboxTable: {"position", "id", "name", "occurred_at", "body", "trace"},
+	} {
+		for _, column := range columns {
+			if !tx.Migrator().HasColumn(table, column) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // addNameKey adds the name in lower case in three steps: empty, filled, then required and unique.
