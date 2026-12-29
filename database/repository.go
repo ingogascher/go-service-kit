@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 
@@ -28,8 +29,13 @@ func (r Repository[Entity, Row, Key]) ByKey(ctx context.Context, key Key) (Entit
 	return r.One(r.db.WithContext(ctx).Where(clause.Eq{Column: clause.PrimaryColumn, Value: key}))
 }
 
-// ByValues is the entity whose columns have the values; false if there is none, an error if there are several.
+// ByValues is the entity whose columns have the values; false if there is none, an error if there are several or no
+// values are given.
 func (r Repository[Entity, Row, Key]) ByValues(ctx context.Context, values map[string]any) (Entity, bool, error) {
+	if len(values) == 0 {
+		var none Entity
+		return none, false, errors.New("database: ByValues without values would match every entry")
+	}
 	return r.One(r.db.WithContext(ctx).Where(values))
 }
 
