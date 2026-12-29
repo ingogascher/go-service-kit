@@ -151,18 +151,17 @@ func (s *Store) change(ctx context.Context, id, kind string, edit func(tx *gorm.
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		repository := NewUserRepository(tx)
 		// Lock the admins first, so two changes cannot each leave the other as last admin.
-		admins, err := repository.LockActiveAdmins(ctx)
-		if err != nil {
+		if _, err := repository.LockActiveAdmins(ctx); err != nil {
 			return err
 		}
+		var err error
 		if u, err = found(repository.LockByID(ctx, id)); err != nil {
 			return err
 		}
-		others := 0
-		for _, admin := range admins {
-			if admin.ID != id {
-				others++
-			}
+		// Count only now: a query that waited for a lock does not see an admin who came up meanwhile.
+		others, err := repository.OtherActiveAdmins(ctx, id)
+		if err != nil {
+			return err
 		}
 		if err := edit(tx, &u, others); err != nil {
 			return err

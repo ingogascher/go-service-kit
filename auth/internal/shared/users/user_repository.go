@@ -2,6 +2,7 @@ package users
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -78,15 +79,35 @@ func (r UserRepository) AllByName(ctx context.Context) ([]User, error) {
 	return r.List(r.db.WithContext(ctx).Omit("password_hash").Order(clause.OrderByColumn{Column: clause.Column{Name: "name_key"}}))
 }
 
-// Matching are the users with one of the IDs or, regardless of case, one of the names, locked until the transaction ends.
+// matchingPart is how many values a query of Matching names at most: PostgreSQL takes 65535 parameters, SQLite 32766.
+const matchingPart = 10_000
+
+// Matching are the users with one of the IDs or, regardless of case, one of the names, locked until the transaction ends
+// in the order of their IDs.
 func (r UserRepository) Matching(ctx context.Context, ids, names []string) ([]User, error) {
 	keys := make([]string, len(names))
 	for i, name := range names {
 		keys[i] = nameKey(name)
 	}
-	return r.List(r.db.WithContext(ctx).Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).
-		Where(map[string]any{"id": ids}).Or(map[string]any{"name_key": keys}).
-		Order(clause.OrderByColumn{Column: clause.PrimaryColumn}))
+	all := slices.Clone(ids)
+	for part := range slices.Chunk(keys, matchingPart) {
+		var named []string
+		if err := r.db.WithContext(ctx).Model(&userRow{}).Where(map[string]any{"name_key": part}).Pluck("id", &named).Error; err != nil {
+			return nil, err
+		}
+		all = append(all, named...)
+	}
+	slices.Sort(all)
+	var found []User
+	for part := range slices.Chunk(slices.Compact(all), matchingPart) {
+		locked, err := r.List(r.db.WithContext(ctx).Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).
+			Where(map[string]any{"id": part}).Order(clause.OrderByColumn{Column: clause.PrimaryColumn}))
+		if err != nil {
+			return nil, err
+		}
+		found = append(found, locked...)
+	}
+	return found, nil
 }
 
 // LockActiveAdmins are the active admins, locked until the transaction ends in the order of their IDs, so changes at the
@@ -95,6 +116,14 @@ func (r UserRepository) LockActiveAdmins(ctx context.Context) ([]User, error) {
 	return r.List(r.db.WithContext(ctx).Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).
 		Where(map[string]any{"role": string(tokencheck.RoleAdmin), "active": true}).
 		Order(clause.OrderByColumn{Column: clause.PrimaryColumn}))
+}
+
+// OtherActiveAdmins is the number of active admins besides the user with the ID.
+func (r UserRepository) OtherActiveAdmins(ctx context.Context, id string) (int, error) {
+	var n int64
+	err := r.db.WithContext(ctx).Model(&userRow{}).Where(map[string]any{"role": string(tokencheck.RoleAdmin), "active": true}).
+		Not(map[string]any{"id": id}).Count(&n).Error
+	return int(n), err
 }
 
 // LockByID is the user, locked until the transaction ends; false if there is none.
