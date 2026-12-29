@@ -9,23 +9,22 @@ import (
 	"os"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
+	"github.com/ingogascher/go-service-kit/messaging"
 	"github.com/ingogascher/go-service-kit/overview/mermaid"
 )
 
-// migrationBookkeeping is the table in which the migration runner records the applied migrations; not part of the
-// data model.
-const migrationBookkeeping = "schema_migrations"
-
-// moduleBookkeeping is the table of the module's migrations (auth service from the module); not part of the model either.
-const moduleBookkeeping = "go_service_kit_migrations"
+// bookkeeping are the tables in which the applied migrations are recorded, those of the module before v0.16.0 included;
+// not part of the data model.
+var bookkeeping = []string{"schema_migrations", "go_service_kit_migrations", "kit_migrations", "project_migrations"}
 
 // checksumLine marks the checksum of the migrations in the data model page; the check compares it without database.
 var checksumLine = regexp.MustCompile(`<!-- Prüfsumme der Migrationen: ([0-9a-f]+) -->`)
 
-// migrations are the SQL migrations of a service: the .sql files of the directories named migrations under internal/.
+// migrations are the migrations of a service: the .sql and .go files of the directories named migrations under internal/.
 type migrations struct {
 	dir   string // the first such directory, relative to the root
 	files []string
@@ -40,7 +39,7 @@ func findMigrations(fsys fs.FS) migrations {
 			}
 			return nil
 		}
-		if path.Base(path.Dir(p)) == "migrations" && strings.HasSuffix(p, ".sql") {
+		if path.Base(path.Dir(p)) == "migrations" && isMigration(p) {
 			if m.dir == "" {
 				m.dir = path.Dir(p)
 			}
@@ -50,6 +49,11 @@ func findMigrations(fsys fs.FS) migrations {
 	})
 	sort.Strings(m.files)
 	return m
+}
+
+// isMigration: the file holds a migration, in SQL or in Go.
+func isMigration(file string) bool {
+	return strings.HasSuffix(file, ".sql") || strings.HasSuffix(file, ".go") && !strings.HasSuffix(file, "_test.go")
 }
 
 func (m migrations) exist() bool { return len(m.files) > 0 }
@@ -68,15 +72,24 @@ func (m migrations) checksum(fsys fs.FS) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-var createTable = regexp.MustCompile(`(?i)CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:\w+\.)?"?(\w+)"?`)
+// createsTable are the places in a migration that name a table: CREATE TABLE in SQL, the table class in Go.
+var createsTable = []*regexp.Regexp{
+	regexp.MustCompile(`(?i)CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:\w+\.)?"?(\w+)"?`),
+	regexp.MustCompile(`TableName\(\)\s*string\s*\{\s*return\s+"(\w+)"`),
+}
 
 // tables are the names of the tables the migrations create, sorted.
 func (m migrations) tables(fsys fs.FS) []string {
 	seen := map[string]bool{}
 	for _, f := range m.files {
 		raw, _ := fs.ReadFile(fsys, f)
-		for _, match := range createTable.FindAllStringSubmatch(string(raw), -1) {
-			seen[match[1]] = true
+		for _, names := range createsTable {
+			for _, match := range names.FindAllStringSubmatch(string(raw), -1) {
+				seen[match[1]] = true
+			}
+		}
+		if strings.Contains(string(raw), "messaging.CreateOutboxTable(") {
+			seen[messaging.OutboxTable] = true
 		}
 	}
 	return sortedKeys(seen)
@@ -116,7 +129,7 @@ func erDiagram(schemaFile string) (mermaid.ERDiagram, error) {
 	var d mermaid.ERDiagram
 	for _, t := range s.Tables {
 		name := tableName(t.Name)
-		if name == migrationBookkeeping || name == moduleBookkeeping {
+		if slices.Contains(bookkeeping, name) {
 			continue
 		}
 		keys := map[string][]string{}

@@ -184,7 +184,7 @@ func TestTC012_038_NewModuleVersionStaleOnlyIfShownChanges(t *testing.T) {
 			replaceIn(t, dir, "auth/app.go", "\t}\n}\n\n// Main", "\t\t{Pattern: \"GET /auth/me\", Roles: []tokencheck.Role{tokencheck.RoleAdmin}, Handler: http.NotFoundHandler()},\n\t}\n}\n\n// Main")
 		}, readme},
 		{"new migration", func(dir string) {
-			write(t, dir, "auth/internal/shared/db/migrations/0002_sessions.sql", "CREATE TABLE sessions (id uuid PRIMARY KEY);\n")
+			write(t, dir, "auth/internal/shared/migrations/0002_sessions.go", "package migrations\n\ntype session struct{ ID string }\n\nfunc (session) TableName() string { return \"sessions\" }\n")
 		}, dataModel},
 		{"comment in a function changed", func(dir string) {
 			replaceIn(t, dir, "auth/app.go", "// The routes are served here.", "// The routes of the auth part are served here.")

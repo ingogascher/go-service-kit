@@ -156,7 +156,8 @@ func targetsOf(pkgs []*goPackage) []string {
 	for _, pkg := range pkgs {
 		for _, imp := range pkg.imports {
 			switch {
-			case strings.HasPrefix(imp, "github.com/jackc/pgx"), imp == "database/sql":
+			case strings.HasPrefix(imp, "github.com/jackc/pgx"), strings.HasPrefix(imp, "gorm.io/"), imp == "database/sql",
+				buildingBlock(imp) == "database":
 				db = true
 			case buildingBlock(imp) == "messaging" && strings.HasPrefix(imp, "bausteine/"):
 				broker = true // projects before the module: the copy of messaging stands for the broker

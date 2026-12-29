@@ -123,8 +123,11 @@ func moduleAuthView(repo fs.FS, root, command string) (fs.FS, error) {
 	if err != nil {
 		return nil, err
 	}
-	own, _ := fs.Glob(repo, path.Join("cmd", command, projectMigrations, "*.sql"))
+	own, _ := fs.Glob(repo, path.Join("cmd", command, projectMigrations, "*"))
 	for _, f := range own {
+		if !isMigration(f) {
+			continue
+		}
 		if err := add(repo, f, "internal/project/migrations/"+path.Base(f)); err != nil {
 			return nil, err
 		}
