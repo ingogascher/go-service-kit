@@ -13,8 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/ingogascher/go-service-kit/auth"
 	"github.com/ingogascher/go-service-kit/auth/tests/support"
 	"github.com/ingogascher/go-service-kit/gateway"
@@ -30,17 +28,17 @@ const (
 )
 
 // startWithFirstAdmin starts the service on the database with the settings of the first admin.
-func startWithFirstAdmin(t *testing.T, pool *pgxpool.Pool) *support.App {
+func startWithFirstAdmin(t *testing.T, db *support.Database) *support.App {
 	t.Helper()
-	return support.Start(t, append(firstAdminOptions(true, firstAdmin, startSecret), support.OnDatabase(pool))...)
+	return support.Start(t, append(firstAdminOptions(true, firstAdmin, startSecret), support.OnDatabase(db))...)
 }
 
 // standardDatabase is a database with the standard users.
-func standardDatabase(t *testing.T) *pgxpool.Pool {
+func standardDatabase(t *testing.T) *support.Database {
 	t.Helper()
-	pool := support.ResetDatabase(t)
-	support.SeedStandardUsers(t, pool)
-	return pool
+	db := support.ResetDatabase(t)
+	support.SeedStandardUsers(t, db)
+	return db
 }
 
 // resetGast lets the admin reset the password of gast to startSecret.
@@ -56,8 +54,8 @@ func resetGast(t *testing.T, a *support.App) {
 // the account in question has to change its password.
 type startPasswordCase struct {
 	name      string
-	database  func(t *testing.T) *pgxpool.Pool
-	happens   func(t *testing.T, pool *pgxpool.Pool) *support.App
+	database  func(t *testing.T) *support.Database
+	happens   func(t *testing.T, db *support.Database) *support.App
 	signIn    func(a *support.App) *httptest.ResponseRecorder
 	wantMust  bool
 	wantUsers int
@@ -70,21 +68,21 @@ func startPasswordCases() []startPasswordCase {
 	return []startPasswordCase{
 		{"no accounts, first start", support.ResetDatabase, startWithFirstAdmin, login(firstAdmin, startSecret), true, 1},
 		{"accounts there, start", standardDatabase, startWithFirstAdmin, login(tokentest.Admin.Name, tokentest.Admin.Secret), false, 4},
-		{"admin creates an account", standardDatabase, func(t *testing.T, pool *pgxpool.Pool) *support.App {
-			a := startWithFirstAdmin(t, pool)
+		{"admin creates an account", standardDatabase, func(t *testing.T, db *support.Database) *support.App {
+			a := startWithFirstAdmin(t, db)
 			body := map[string]string{"name": "clara", "role": "user", "password": startSecret}
 			if w := a.Do(http.MethodPost, "/auth/users", body, adminToken(t, a), ""); w.Code != http.StatusCreated {
 				t.Fatalf("create: status %d", w.Code)
 			}
 			return a
 		}, login("clara", startSecret), true, 5},
-		{"admin resets a password", standardDatabase, func(t *testing.T, pool *pgxpool.Pool) *support.App {
-			a := startWithFirstAdmin(t, pool)
+		{"admin resets a password", standardDatabase, func(t *testing.T, db *support.Database) *support.App {
+			a := startWithFirstAdmin(t, db)
 			resetGast(t, a)
 			return a
 		}, login(tokentest.Gast.Name, startSecret), true, 4},
-		{"the person has changed it", standardDatabase, func(t *testing.T, pool *pgxpool.Pool) *support.App {
-			a := startWithFirstAdmin(t, pool)
+		{"the person has changed it", standardDatabase, func(t *testing.T, db *support.Database) *support.App {
+			a := startWithFirstAdmin(t, db)
 			resetGast(t, a)
 			token := support.IssuedToken(a.Login(tokentest.Gast.Name, startSecret, ""))
 			if w := changePassword(a, token, startSecret, ownSecret); w.Code != http.StatusOK {
@@ -92,12 +90,12 @@ func startPasswordCases() []startPasswordCase {
 			}
 			return a
 		}, login(tokentest.Gast.Name, ownSecret), false, 4},
-		{"test user", support.ResetDatabase, func(t *testing.T, pool *pgxpool.Pool) *support.App {
-			env, _, _ := support.Prepare(t, support.OnDatabase(pool), support.WithEnv(environmentName, "test"))
+		{"test user", support.ResetDatabase, func(t *testing.T, db *support.Database) *support.App {
+			env, _, _ := support.Prepare(t, support.OnDatabase(db), support.WithEnv(environmentName, "test"))
 			if err := seed(auth.SeedTestUsers, env); err != nil {
 				t.Errorf("test users: %v", err)
 			}
-			return startWithFirstAdmin(t, pool)
+			return startWithFirstAdmin(t, db)
 		}, login(dora.Name, testUsers().Password), false, 3},
 	}
 }
@@ -124,10 +122,10 @@ func TestTC002_027_WhoHasAStartPassword(t *testing.T) {
 	for _, tc := range startPasswordCases() {
 		t.Run(tc.name, func(t *testing.T) {
 			// given: the database of the case
-			pool := tc.database(t)
+			db := tc.database(t)
 
 			// when: what the case names happens
-			a := tc.happens(t, pool)
+			a := tc.happens(t, db)
 
 			// then
 			if n := userCount(t, a); n != tc.wantUsers {

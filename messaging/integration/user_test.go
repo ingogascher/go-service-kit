@@ -99,10 +99,10 @@ func TestTC059_002_UserStaysThroughOutboxRetryAndDeadLetterQueue(t *testing.T) {
 		}
 		return nil
 	}))
-	pool := outboxDatabase(t)
-	outbox := messaging.NewOutbox(pool, messagingtest.Connect(t, b.Config(p+"konto", "", logs), logs))
+	db := outboxDatabase(t)
+	outbox := messaging.NewOutbox(db, messagingtest.Connect(t, b.Config(p+"konto", "", logs), logs))
 	konto := serviceWith(t, func(ctx context.Context) error {
-		storeEvent(ctx, t, pool, outbox, event)
+		storeEvent(ctx, t, db, outbox, event)
 		return nil
 	})
 	if status := request(t, konto, signedInRoute, tokentest.Sign(tokentest.K1, tokentest.Standard())); status != http.StatusNoContent {

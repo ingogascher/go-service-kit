@@ -17,6 +17,7 @@ import (
 
 	"github.com/ingogascher/go-service-kit/auth"
 	"github.com/ingogascher/go-service-kit/auth/tests/support"
+	"github.com/ingogascher/go-service-kit/database/databasetest"
 	"github.com/ingogascher/go-service-kit/messaging/messagingtest"
 	"github.com/ingogascher/go-service-kit/tokencheck/tokentest"
 )
@@ -24,6 +25,7 @@ import (
 // 057 TC-004 — the database calls of a request stand in its trace with duration and address of the database, a failed
 // one marked as error, none with a value of the query (S-009, S-010).
 func TestTC057_004_DatabaseCallsInTheTrace(t *testing.T) {
+	databasetest.OnlyPostgres(t, "die Einträge entstehen im Treiber von Postgres")
 	database, err := url.Parse(os.Getenv("TEST_DATABASE_URL"))
 	if err != nil {
 		t.Fatal(err)
@@ -46,7 +48,7 @@ func TestTC057_004_DatabaseCallsInTheTrace(t *testing.T) {
 		{"failed call, Postgres names the value in the message", []support.Option{support.WithOptions(func(o *auth.Options) {
 			o.Claims = auth.Claims{Names: []string{"tenant"}, Values: func(ctx context.Context, db auth.DB, _ string) (map[string]any, error) {
 				var id string
-				return nil, db.QueryRow(ctx, "SELECT ($1::text)::uuid::text", tenant).Scan(&id)
+				return nil, db.WithContext(ctx).Raw("SELECT CAST(CAST(? AS text) AS uuid)", tenant).Scan(&id).Error // policy: allow — Postgres nennt den Wert nur in dieser Meldung
 			}}
 		})}, func(a *support.App, _ string) *httptest.ResponseRecorder {
 			return a.Login("anna", tokentest.Anna.Secret, "")

@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ingogascher/go-service-kit/tokencheck/tokentest"
-
+	"github.com/ingogascher/go-service-kit/auth/internal/shared/users"
 	"github.com/ingogascher/go-service-kit/auth/tests/support"
+	"github.com/ingogascher/go-service-kit/tokencheck/tokentest"
 )
 
 // signedInFields are the fields of the answer to a login or renewal, sorted.
@@ -20,7 +20,7 @@ var signedInFields = []string{"access_token", "expires_in", "must_change_passwor
 // endAnnasSession ends the open session of anna.
 func endAnnasSession(t *testing.T, a *support.App) {
 	t.Helper()
-	if _, err := a.Pool.Exec(context.Background(), "UPDATE sessions SET ended_at = now() WHERE id = $1", tokentest.AnnaSession); err != nil {
+	if err := users.NewSessionRepository(a.DB.DB).End(context.Background(), tokentest.AnnaSession, tokentest.Anna.ID); err != nil {
 		t.Fatalf("given: %v", err)
 	}
 }

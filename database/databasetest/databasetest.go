@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"gorm.io/gorm"
@@ -30,6 +31,14 @@ func Empty(t *testing.T, url string) *gorm.DB {
 		t.Fatalf("given: %v", err)
 	}
 	t.Cleanup(func() { _ = database.Close(db) })
+	if strings.HasPrefix(url, "sqlite:") {
+		return db // a new file
+	}
+	for _, step := range []string{"DROP SCHEMA public CASCADE", "CREATE SCHEMA public"} {
+		if err := db.Exec(step).Error; err != nil { // policy: allow — leert die Wegwerf-Datenbank von Postgres
+			t.Fatalf("given: reset: %v", err)
+		}
+	}
 	return db
 }
 

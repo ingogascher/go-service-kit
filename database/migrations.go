@@ -2,6 +2,9 @@ package database
 
 import (
 	"context"
+	"fmt"
+	"slices"
+	"time"
 
 	"gorm.io/gorm"
 )
@@ -21,8 +24,46 @@ type MigrationSet struct {
 	Migrations []Migration
 }
 
+// booking is a row of a bookkeeping: a migration that is applied.
+type booking struct {
+	ID        string    `gorm:"primaryKey"`
+	AppliedAt time.Time `gorm:"not null"`
+}
+
 // Migrate applies the migrations of the sets, in their order, that are not booked yet, each in its own transaction with
 // its booking. The first that fails ends the run: nothing of it stays, and the error names its ID.
-func Migrate(_ context.Context, _ *gorm.DB, _ ...MigrationSet) error {
-	return errNotImplemented
+func Migrate(ctx context.Context, db *gorm.DB, sets ...MigrationSet) error {
+	for _, set := range sets {
+		if err := apply(db.WithContext(ctx), set); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func apply(db *gorm.DB, set MigrationSet) error {
+	if !db.Migrator().HasTable(set.Table) {
+		if err := db.Table(set.Table).Migrator().CreateTable(&booking{}); err != nil {
+			return fmt.Errorf("migrations: bookkeeping %s: %w", set.Table, err)
+		}
+	}
+	var applied []string
+	if err := db.Table(set.Table).Pluck("id", &applied).Error; err != nil {
+		return fmt.Errorf("migrations: bookkeeping %s: %w", set.Table, err)
+	}
+	for _, m := range set.Migrations {
+		if slices.Contains(applied, m.ID) {
+			continue
+		}
+		err := db.Transaction(func(tx *gorm.DB) error {
+			if err := m.Up(tx); err != nil {
+				return err
+			}
+			return tx.Table(set.Table).Create(&booking{ID: m.ID, AppliedAt: time.Now().UTC()}).Error
+		})
+		if err != nil {
+			return fmt.Errorf("migration %s: %w", m.ID, err)
+		}
+	}
+	return nil
 }

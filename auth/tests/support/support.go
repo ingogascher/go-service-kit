@@ -1,5 +1,5 @@
-// Package support starts the auth service for integration tests against the disposable database of the dev
-// container (TEST_DATABASE_URL): a fresh, migrated schema per test, the standard users with their known passwords,
+// Package support starts the auth service for tests with a database, SQLite or PostgreSQL (package databasetest): a
+// fresh, migrated schema per test, the standard users with their known passwords,
 // sessions, tokens relative to the real clock, and requests from a chosen client address.
 package support
 
@@ -10,24 +10,24 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
+	"github.com/ingogascher/go-service-kit/database/databasetest"
+	"github.com/ingogascher/go-service-kit/messaging"
 	"github.com/ingogascher/go-service-kit/observability"
-	"github.com/ingogascher/go-service-kit/postgres"
 	"github.com/ingogascher/go-service-kit/tokencheck"
 	"github.com/ingogascher/go-service-kit/tokencheck/tokentest"
 
 	"github.com/ingogascher/go-service-kit/auth"
-	"github.com/ingogascher/go-service-kit/auth/internal/shared/db"
 	"github.com/ingogascher/go-service-kit/auth/internal/shared/passwords"
+	"github.com/ingogascher/go-service-kit/auth/internal/shared/users"
 )
 
 // DefaultClient is the client address of a request unless the test names another.
@@ -52,32 +52,20 @@ func BaseEnv() map[string]string {
 	}
 }
 
-// databaseURL is the disposable database of the dev container.
-func databaseURL(t *testing.T) string {
-	t.Helper()
-	url := os.Getenv("TEST_DATABASE_URL")
-	if url == "" {
-		t.Fatal("TEST_DATABASE_URL is not set (integration tests run in the dev container: make test-functional)")
-	}
-	return url
+// Database is the database of a test with its URL, for the environment of the service.
+type Database struct {
+	*gorm.DB
+	URL string
 }
 
-// ResetDatabase drops everything and migrates a fresh schema.
-func ResetDatabase(t *testing.T) *pgxpool.Pool {
+// ResetDatabase is a fresh database with the tables of the module: a SQLite file, or with TEST_DATABASE_URL the
+// disposable PostgreSQL database.
+func ResetDatabase(t *testing.T) *Database {
 	t.Helper()
-	ctx := context.Background()
-	pool, err := postgres.Open(ctx, databaseURL(t))
-	if err != nil {
-		t.Fatalf("given: %v", err)
-	}
-	t.Cleanup(pool.Close)
-	if _, err := pool.Exec(ctx, "DROP SCHEMA public CASCADE; CREATE SCHEMA public"); err != nil {
-		t.Fatalf("given: reset: %v", err)
-	}
-	if err := db.Migrate(ctx, pool); err != nil {
-		t.Fatalf("given: migrate: %v", err)
-	}
-	return pool
+	url := databasetest.URL(t)
+	db := &Database{DB: databasetest.Empty(t, url), URL: url}
+	MigrateProject(t, db, nil)
+	return db
 }
 
 var (
@@ -103,9 +91,9 @@ func standardHashes(t *testing.T) map[string]string {
 }
 
 // SeedStandardUsers inserts admin, anna, gast and bernd (deactivated).
-func SeedStandardUsers(t *testing.T, pool *pgxpool.Pool) {
+func SeedStandardUsers(t *testing.T, db *Database) {
 	t.Helper()
-	SeedUsers(t, pool, tokentest.StandardUsers)
+	SeedUsers(t, db, tokentest.StandardUsers)
 }
 
 // StandardUsersOf are the standard users whose role is in the role set (a start with another role set than the
@@ -121,22 +109,28 @@ func StandardUsersOf(roles []tokencheck.Role) []tokentest.User {
 }
 
 // SeedUsers inserts the users.
-func SeedUsers(t *testing.T, pool *pgxpool.Pool, us []tokentest.User) {
+func SeedUsers(t *testing.T, db *Database, us []tokentest.User) {
 	t.Helper()
 	for _, u := range us {
-		if _, err := pool.Exec(context.Background(),
-			"INSERT INTO users (id, name, role, active, password_hash) VALUES ($1, $2, $3, $4, $5)",
-			u.ID, u.Name, u.Role, u.Active, standardHashes(t)[u.ID]); err != nil {
-			t.Fatalf("given: user %s: %v", u.Name, err)
-		}
+		InsertUser(t, db, users.User{ID: u.ID, Name: u.Name, Role: tokencheck.Role(u.Role), Active: u.Active, PasswordHash: standardHashes(t)[u.ID]})
+	}
+}
+
+// InsertUser inserts the user, created now.
+func InsertUser(t *testing.T, db *Database, u users.User) {
+	t.Helper()
+	u.CreatedAt = time.Now().UTC()
+	u.UpdatedAt = u.CreatedAt
+	if err := users.NewUserRepository(db.DB).Save(context.Background(), u); err != nil {
+		t.Fatalf("given: user %s: %v", u.Name, err)
 	}
 }
 
 // OpenSession inserts an open session of the user, created at the given time.
-func OpenSession(t *testing.T, pool *pgxpool.Pool, userID, sessionID string, createdAt time.Time) {
+func OpenSession(t *testing.T, db *Database, userID, sessionID string, createdAt time.Time) {
 	t.Helper()
-	if _, err := pool.Exec(context.Background(),
-		"INSERT INTO sessions (id, user_id, created_at) VALUES ($1, $2, $3)", sessionID, userID, createdAt); err != nil {
+	session := users.Session{ID: sessionID, UserID: userID, CreatedAt: createdAt.UTC()}
+	if err := users.NewSessionRepository(db.DB).Save(context.Background(), session); err != nil {
 		t.Fatalf("given: session: %v", err)
 	}
 }
@@ -153,7 +147,7 @@ func StandardToken() string { return Token(tokentest.Anna, tokentest.AnnaSession
 type App struct {
 	*auth.App
 	Handler http.Handler
-	Pool    *pgxpool.Pool
+	DB      *Database
 	Logs    *bytes.Buffer
 	Env     map[string]string
 }
@@ -165,7 +159,7 @@ type startOptions struct {
 	env     map[string]string
 	unset   []string
 	noUsers bool
-	keepDB  *pgxpool.Pool
+	keepDB  *Database
 	appOpts auth.Options
 }
 
@@ -183,7 +177,7 @@ func WithoutEnv(key string) Option {
 func WithoutUsers() Option { return func(o *startOptions) { o.noUsers = true } }
 
 // OnDatabase starts on the existing database (a restart) instead of a fresh one.
-func OnDatabase(pool *pgxpool.Pool) Option { return func(o *startOptions) { o.keepDB = pool } }
+func OnDatabase(db *Database) Option { return func(o *startOptions) { o.keepDB = db } }
 
 // WithOptions changes the extension points the service is built with (e.g. parts of TestProject).
 func WithOptions(f func(*auth.Options)) Option { return func(o *startOptions) { f(&o.appOpts) } }
@@ -192,34 +186,34 @@ func WithOptions(f func(*auth.Options)) Option { return func(o *startOptions) { 
 func WithHasher(h passwords.Hasher) Option { return func(o *startOptions) { o.appOpts.Hasher = h } }
 
 // Prepare builds the database and environment like Start, but leaves the start to the test (auth.New).
-func Prepare(t *testing.T, opts ...Option) (map[string]string, *pgxpool.Pool, auth.Options) {
+func Prepare(t *testing.T, opts ...Option) (map[string]string, *Database, auth.Options) {
 	t.Helper()
 	o := startOptions{env: BaseEnv()}
 	for _, opt := range opts {
 		opt(&o)
 	}
-	pool := o.keepDB
-	if pool == nil {
-		pool = ResetDatabase(t)
+	db := o.keepDB
+	if db == nil {
+		db = ResetDatabase(t)
 		if o.appOpts.Migrations != nil {
-			MigrateProject(t, pool, o.appOpts.Migrations)
+			MigrateProject(t, db, o.appOpts.Migrations)
 		}
 		if !o.noUsers {
-			SeedUsers(t, pool, StandardUsersOf(o.appOpts.RoleSet()))
-			OpenSession(t, pool, tokentest.Anna.ID, tokentest.AnnaSession, time.Now().Add(-time.Hour))
+			SeedUsers(t, db, StandardUsersOf(o.appOpts.RoleSet()))
+			OpenSession(t, db, tokentest.Anna.ID, tokentest.AnnaSession, time.Now().Add(-time.Hour))
 		}
 	}
-	o.env["DATABASE_URL"] = databaseURL(t)
+	o.env["DATABASE_URL"] = db.URL
 	for _, k := range o.unset {
 		delete(o.env, k)
 	}
-	return o.env, pool, o.appOpts
+	return o.env, db, o.appOpts
 }
 
 // Start prepares the database (standard users, anna's open session) and starts the service.
 func Start(t *testing.T, opts ...Option) *App {
 	t.Helper()
-	env, pool, appOpts := Prepare(t, opts...)
+	env, db, appOpts := Prepare(t, opts...)
 	logs := &bytes.Buffer{}
 	logger := observability.NewLogger(&syncWriter{w: logs}, observability.Service{Name: "auth-service", Version: "test", Environment: "test"})
 	a, err := auth.New(context.Background(), func(k string) string { return env[k] }, logger, appOpts)
@@ -227,7 +221,7 @@ func Start(t *testing.T, opts ...Option) *App {
 		t.Fatalf("given: service does not start: %v", err)
 	}
 	t.Cleanup(a.Close)
-	return &App{App: a, Handler: a.Handler(), Pool: pool, Logs: logs, Env: env}
+	return &App{App: a, Handler: a.Handler(), DB: db, Logs: logs, Env: env}
 }
 
 type syncWriter struct {
@@ -318,17 +312,8 @@ type StoredEvent struct {
 // StoredEvents are the events in the outbox of the service, in the order of their position.
 func (a *App) StoredEvents(t *testing.T) []StoredEvent {
 	t.Helper()
-	rows, err := a.Pool.Query(context.Background(),
-		"SELECT position, name, body::text, trace::text FROM event_outbox ORDER BY position")
-	if err != nil {
-		t.Fatalf("reading the stored events: %v", err)
-	}
-	events, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (StoredEvent, error) {
-		var e StoredEvent
-		err := r.Scan(&e.Position, &e.Name, &e.Body, &e.Trace)
-		return e, err
-	})
-	if err != nil {
+	var events []StoredEvent
+	if err := a.DB.Table(messaging.OutboxTable).Order(clause.OrderByColumn{Column: clause.Column{Name: "position"}}).Find(&events).Error; err != nil {
 		t.Fatalf("reading the stored events: %v", err)
 	}
 	return events

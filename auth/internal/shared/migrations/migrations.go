@@ -2,10 +2,6 @@
 package migrations
 
 import (
-	"errors"
-
-	"gorm.io/gorm"
-
 	"github.com/ingogascher/go-service-kit/database"
 )
 
@@ -19,7 +15,7 @@ const (
 // Kit are the migrations of the module.
 func Kit() database.MigrationSet {
 	return database.MigrationSet{Table: KitTable, Migrations: []database.Migration{
-		{ID: "0001_users_sessions_outbox", Up: func(*gorm.DB) error { return errors.New("not implemented") }},
+		{ID: "0001_users_sessions_outbox", Up: usersSessionsOutbox},
 	}}
 }
 

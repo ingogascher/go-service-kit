@@ -1,3 +1,5 @@
+//go:build integration
+
 package integration
 
 import (
@@ -15,11 +17,10 @@ import (
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/ingogascher/go-service-kit/auth/tests/support"
 	"github.com/ingogascher/go-service-kit/messaging/messagingtest"
 	"github.com/ingogascher/go-service-kit/rabbitmqsetup"
 	"github.com/ingogascher/go-service-kit/tokencheck"
-
-	"github.com/ingogascher/go-service-kit/auth/tests/support"
 )
 
 const (
@@ -118,7 +119,7 @@ func TestTC008_008_EventOfAChangeArrivesAtLeastOnce(t *testing.T) {
 			},
 			func(t *testing.T, a *support.App, _ *messagingtest.Proxy) *support.App {
 				a.Close()
-				return support.Start(t, append(brokerEnv(b, ""), support.OnDatabase(a.Pool))...)
+				return support.Start(t, append(brokerEnv(b, ""), support.OnDatabase(a.DB))...)
 			},
 			true, false, false},
 		{"stopped after sending and before the confirmation, restarted",
@@ -131,7 +132,7 @@ func TestTC008_008_EventOfAChangeArrivesAtLeastOnce(t *testing.T) {
 			func(t *testing.T, a *support.App, _ *messagingtest.Proxy) *support.App {
 				time.Sleep(2 * time.Second) // the event is sent, its confirmation swallowed
 				a.Close()
-				return support.Start(t, append(brokerEnv(b, ""), support.OnDatabase(a.Pool))...)
+				return support.Start(t, append(brokerEnv(b, ""), support.OnDatabase(a.DB))...)
 			},
 			false, true, false},
 		{"the registry names statistik as publisher of the user event",
@@ -143,7 +144,7 @@ func TestTC008_008_EventOfAChangeArrivesAtLeastOnce(t *testing.T) {
 				}
 				b.Setup(t, templateRegistry(t, ""))
 				a.Close()
-				return support.Start(t, append(brokerEnv(b, ""), support.OnDatabase(a.Pool))...)
+				return support.Start(t, append(brokerEnv(b, ""), support.OnDatabase(a.DB))...)
 			},
 			false, false, true},
 	}

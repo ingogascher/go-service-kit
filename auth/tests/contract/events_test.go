@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ingogascher/go-service-kit/auth/events"
+	"github.com/ingogascher/go-service-kit/auth/internal/shared/users"
+	"github.com/ingogascher/go-service-kit/auth/tests/support"
 	"github.com/ingogascher/go-service-kit/contracttest"
 	"github.com/ingogascher/go-service-kit/tokencheck/tokentest"
-
-	"github.com/ingogascher/go-service-kit/auth/events"
-	"github.com/ingogascher/go-service-kit/auth/tests/support"
 )
 
 // userChanged is the event of the auth service about a change of a user (contract repository).
@@ -53,11 +53,11 @@ func lastPosition(t *testing.T, a *support.App) int64 {
 // userID is the ID of the user with the name.
 func userID(t *testing.T, a *support.App, name string) string {
 	t.Helper()
-	var id string
-	if err := a.Pool.QueryRow(context.Background(), "SELECT id::text FROM users WHERE name = $1", name).Scan(&id); err != nil {
-		t.Fatalf("user %s: %v", name, err)
+	u, ok, err := users.NewUserRepository(a.DB.DB).ByName(context.Background(), name)
+	if err != nil || !ok {
+		t.Fatalf("user %s: stored %t (%v)", name, ok, err)
 	}
-	return id
+	return u.ID
 }
 
 // brokerAway is the environment of a broker nobody listens at: events stay stored.
@@ -78,7 +78,7 @@ func TestTC008_024_UserEventsFollowTheSchema(t *testing.T) {
 		responseStatus int
 	}
 	admin := func(a *support.App) string {
-		support.OpenSession(t, a.Pool, tokentest.Admin.ID, tokentest.AdminSession, time.Now().Add(-time.Hour))
+		support.OpenSession(t, a.DB, tokentest.Admin.ID, tokentest.AdminSession, time.Now().Add(-time.Hour))
 		return support.Token(tokentest.Admin, tokentest.AdminSession, 0)
 	}
 	create := func(a *support.App, token, name string) int {
@@ -197,7 +197,7 @@ func TestTC052_004_UserEventCarriesOccurredAt(t *testing.T) {
 	// given: the auth service with a signed-in admin; the broker is away, so the event stays stored
 	schema := contracttest.LoadEventFS(t, events.Files, userChanged)
 	v := givenUserEventVariant(t, false, carlaName, func(_ *testing.T, a *support.App) (string, string) {
-		support.OpenSession(t, a.Pool, tokentest.Admin.ID, tokentest.AdminSession, time.Now().Add(-time.Hour))
+		support.OpenSession(t, a.DB, tokentest.Admin.ID, tokentest.AdminSession, time.Now().Add(-time.Hour))
 		return support.Token(tokentest.Admin, tokentest.AdminSession, 0), ""
 	})
 

@@ -8,9 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ingogascher/go-service-kit/tokencheck/tokentest"
-
+	"github.com/ingogascher/go-service-kit/auth/internal/shared/users"
 	"github.com/ingogascher/go-service-kit/auth/tests/support"
+	"github.com/ingogascher/go-service-kit/tokencheck"
+	"github.com/ingogascher/go-service-kit/tokencheck/tokentest"
 )
 
 const (
@@ -24,19 +25,13 @@ const (
 // usersSnapshot is the content of the users table, password hashes included.
 func usersSnapshot(t *testing.T, a *support.App) string {
 	t.Helper()
-	rows, err := a.Pool.Query(context.Background(), "SELECT id::text, name, role, active, password_hash FROM users ORDER BY id")
+	stored, err := users.NewUserRepository(a.DB.DB).All(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rows.Close()
 	var b strings.Builder
-	for rows.Next() {
-		var id, name, role, hash string
-		var active bool
-		if err := rows.Scan(&id, &name, &role, &active, &hash); err != nil {
-			t.Fatal(err)
-		}
-		fmt.Fprintf(&b, "%s %s %s %v %s\n", id, name, role, active, hash)
+	for _, u := range stored {
+		fmt.Fprintf(&b, "%s %s %s %v %s\n", u.ID, u.Name, u.Role, u.Active, u.PasswordHash)
 	}
 	return b.String()
 }
@@ -123,7 +118,7 @@ func TestUserManagement(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			// given: standard users; anna has two open sessions; the situation of the case
 			a := support.Start(t)
-			support.OpenSession(t, a.Pool, tokentest.Anna.ID, tokentest.AnnaSession2, time.Now().Add(-time.Hour))
+			support.OpenSession(t, a.DB, tokentest.Anna.ID, tokentest.AnnaSession2, time.Now().Add(-time.Hour))
 			annaTokens := []string{support.StandardToken(), support.Token(tokentest.Anna, tokentest.AnnaSession2, 0)}
 			if tc.situation != "" {
 				addSecondAdmin(t, a, tc.situation == "second admin")
@@ -156,17 +151,14 @@ func TestUserManagement(t *testing.T) {
 // addSecondAdmin inserts a second admin, active or deactivated.
 func addSecondAdmin(t *testing.T, a *support.App, active bool) {
 	t.Helper()
-	if _, err := a.Pool.Exec(context.Background(),
-		"INSERT INTO users (id, name, role, active, password_hash) SELECT $1, 'zweitadmin', 'admin', $2, password_hash FROM users WHERE id = $3",
-		secondAdmin, active, tokentest.Admin.ID); err != nil {
-		t.Fatal(err)
-	}
+	support.InsertUser(t, a.DB, users.User{ID: secondAdmin, Name: "zweitadmin", Role: tokencheck.RoleAdmin, Active: active,
+		PasswordHash: passwordHash(t, a, tokentest.Admin.ID)})
 }
 
 // listUsers reads the user list as admin, by user ID.
 func listUsers(t *testing.T, a *support.App) map[string]map[string]any {
 	t.Helper()
-	support.OpenSession(t, a.Pool, tokentest.Admin.ID, listSession, time.Now())
+	support.OpenSession(t, a.DB, tokentest.Admin.ID, listSession, time.Now())
 	w := a.Do(http.MethodGet, "/auth/users", nil, support.Token(tokentest.Admin, listSession, 0), "")
 	if w.Code != http.StatusOK {
 		t.Fatalf("user list %d", w.Code)
@@ -203,10 +195,7 @@ func TestPasswordsOnlyAsArgon2idHash(t *testing.T) {
 	if strings.Contains(dump, p) {
 		t.Fatal("the database contains the password")
 	}
-	var hash string
-	if err := a.Pool.QueryRow(context.Background(), "SELECT password_hash FROM users WHERE name = 'clara'").Scan(&hash); err != nil {
-		t.Fatal(err)
-	}
+	hash := passwordHash(t, a, userID(a, "clara"))
 	if !strings.HasPrefix(hash, "$argon2id$") {
 		t.Fatalf("stored value %q is not an Argon2id PHC string", hash[:min(len(hash), 12)])
 	}
@@ -215,27 +204,17 @@ func TestPasswordsOnlyAsArgon2idHash(t *testing.T) {
 // databaseDump is every row of every table of the service's database as text.
 func databaseDump(t *testing.T, a *support.App) string {
 	t.Helper()
-	ctx := context.Background()
-	rows, err := a.Pool.Query(ctx, "SELECT quote_ident(table_schema) || '.' || quote_ident(table_name) FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog', 'information_schema')")
+	tables, err := a.DB.Migrator().GetTables()
 	if err != nil {
 		t.Fatal(err)
 	}
-	var tables []string
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			t.Fatal(err)
-		}
-		tables = append(tables, name)
-	}
-	rows.Close()
 	var b strings.Builder
 	for _, table := range tables {
-		var content string
-		if err := a.Pool.QueryRow(ctx, "SELECT coalesce(string_agg(t::text, E'\\n'), '') FROM "+table+" t").Scan(&content); err != nil {
+		var rows []map[string]any
+		if err := a.DB.Table(table).Find(&rows).Error; err != nil {
 			t.Fatal(err)
 		}
-		b.WriteString(content)
+		fmt.Fprintln(&b, rows)
 	}
 	if len(tables) == 0 {
 		t.Fatal("no tables found")
@@ -250,7 +229,7 @@ func callerToken(t *testing.T, a *support.App, caller string, annaTokens []strin
 	case "admin":
 		return adminToken(t, a)
 	case "gast":
-		support.OpenSession(t, a.Pool, tokentest.Gast.ID, tokentest.GastSession, time.Now().Add(-time.Hour))
+		support.OpenSession(t, a.DB, tokentest.Gast.ID, tokentest.GastSession, time.Now().Add(-time.Hour))
 		return support.Token(tokentest.Gast, tokentest.GastSession, 0)
 	}
 	return annaTokens[0]

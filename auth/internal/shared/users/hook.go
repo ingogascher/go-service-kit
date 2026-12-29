@@ -3,19 +3,14 @@ package users
 import (
 	"context"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
+	"gorm.io/gorm"
 
 	"github.com/ingogascher/go-service-kit/tokencheck"
 )
 
-// DB is the database of the auth service as a hook or a claim source of the project sees it: the transaction of the
-// change (hook) or the pool (claims).
-type DB interface {
-	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
-	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
-	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
-}
+// DB is the database of the auth service as a hook or a claim source of the project sees it, with the ORM: the
+// transaction of the change (hook) or the database (claims).
+type DB = *gorm.DB
 
 // The kinds of a change of a user that sends ChangedEvent.
 const (

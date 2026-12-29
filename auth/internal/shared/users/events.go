@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/jackc/pgx/v5"
+	"gorm.io/gorm"
 
 	"github.com/ingogascher/go-service-kit/messaging"
 	"github.com/ingogascher/go-service-kit/tokencheck"
@@ -27,13 +27,13 @@ type changed struct {
 
 // Outbox stores an event in the transaction of a change and sends it after the commit (messaging.Outbox).
 type Outbox interface {
-	Add(ctx context.Context, tx pgx.Tx, e messaging.Event) error
+	Add(ctx context.Context, tx *gorm.DB, e messaging.Event) error
 	Wake()
 }
 
 // RecordChange calls the hook of the project, once per kind, and stores one event about the user, both in the transaction
 // of the change: an error of the hook rolls the change back.
-func (s *Store) RecordChange(ctx context.Context, tx pgx.Tx, u User, kinds ...string) error {
+func (s *Store) RecordChange(ctx context.Context, tx *gorm.DB, u User, kinds ...string) error {
 	status := "active"
 	if !u.Active {
 		status = "deactivated"

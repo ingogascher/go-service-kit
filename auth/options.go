@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 
 	"github.com/ingogascher/go-service-kit/auth/internal/shared/passwords"
 	"github.com/ingogascher/go-service-kit/auth/internal/shared/tokens"
 	"github.com/ingogascher/go-service-kit/auth/internal/shared/users"
+	"github.com/ingogascher/go-service-kit/database"
 	"github.com/ingogascher/go-service-kit/tokencheck"
 )
 
@@ -22,9 +22,9 @@ type Options struct {
 	Claims Claims
 	// OnUserChange is called in the transaction of every change of a user that sends the user event; nil: none.
 	OnUserChange UserChangeHook
-	// Migrations are the project's own migrations (NNNN_name.sql at the root), applied after the module's with their
-	// own bookkeeping; nil: none.
-	Migrations fs.FS
+	// Migrations are the project's own migrations, applied in their order after the module's with their own bookkeeping;
+	// nil: none.
+	Migrations []database.Migration
 	// Lifetimes of tokens and sessions; a zero field takes the environment or its default (Lifetimes).
 	Lifetimes Lifetimes
 	// Hasher hashes and verifies passwords (default Argon2id).
@@ -45,7 +45,7 @@ type Hasher = passwords.Hasher
 // password_rule), "" if the password is valid.
 type PasswordRule = passwords.Rule
 
-// DB is the database of the auth service as a hook or a claim source sees it.
+// DB is the database of the auth service with the ORM as a hook or a claim source sees it.
 type DB = users.DB
 
 // UserChange is a change of a user as the hook sees it: ID, kind (ChangeCreated …), role and status.
@@ -106,13 +106,13 @@ func (o Options) hasher() Hasher {
 	return o.Hasher
 }
 
-// claimSource delivers the named own claims from Claims.Values on the pool; nil without names.
+// claimSource delivers the named own claims from Claims.Values on the database; nil without names.
 func (o Options) claimSource(db DB) tokens.ClaimSource {
 	if len(o.Claims.Names) == 0 {
 		return nil
 	}
 	return func(ctx context.Context, userID string) (map[string]any, error) {
-		values, err := o.Claims.Values(ctx, db, userID)
+		values, err := o.Claims.Values(ctx, db.WithContext(ctx), userID)
 		if err != nil {
 			return nil, err
 		}

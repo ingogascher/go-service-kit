@@ -15,14 +15,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"gorm.io/gorm"
 
 	"github.com/ingogascher/go-service-kit/clientaddr"
+	"github.com/ingogascher/go-service-kit/database"
 	"github.com/ingogascher/go-service-kit/jsonhttp"
 	"github.com/ingogascher/go-service-kit/messaging"
 	"github.com/ingogascher/go-service-kit/observability"
-	"github.com/ingogascher/go-service-kit/postgres"
 	"github.com/ingogascher/go-service-kit/server"
 	"github.com/ingogascher/go-service-kit/tokencheck"
 
@@ -33,7 +32,7 @@ import (
 	"github.com/ingogascher/go-service-kit/auth/internal/features/password"
 	"github.com/ingogascher/go-service-kit/auth/internal/features/refresh"
 	"github.com/ingogascher/go-service-kit/auth/internal/features/usermanagement"
-	"github.com/ingogascher/go-service-kit/auth/internal/shared/db"
+	"github.com/ingogascher/go-service-kit/auth/internal/shared/migrations"
 	"github.com/ingogascher/go-service-kit/auth/internal/shared/passwords"
 	"github.com/ingogascher/go-service-kit/auth/internal/shared/signedin"
 	"github.com/ingogascher/go-service-kit/auth/internal/shared/throttle"
@@ -44,7 +43,7 @@ import (
 
 // App is the started service.
 type App struct {
-	pool    *pgxpool.Pool
+	db      *gorm.DB
 	handler http.Handler
 	table   []tokencheck.Route
 	events  *messaging.Client
@@ -68,18 +67,18 @@ func New(ctx context.Context, getenv func(string) string, logger *slog.Logger, o
 		return nil, err
 	}
 	hasher := opts.hasher()
-	pool, err := postgres.Open(ctx, cfg.databaseURL)
+	db, err := database.Open(ctx, cfg.databaseURL)
 	if err != nil {
 		return nil, err
 	}
 	// Events of changes to users: stored with the change, sent by the outbox once RabbitMQ confirms (S-008).
 	events := messaging.Connect(ctx, mq)
-	outbox := messaging.NewOutbox(pool, events)
+	outbox := messaging.NewOutbox(db, events)
 	runCtx, stop := context.WithCancel(context.WithoutCancel(ctx))
-	a := &App{pool: pool, events: events, stop: stop}
+	a := &App{db: db, events: events, stop: stop}
 	a.sending.Go(func() { outbox.Run(runCtx) })
-	store := users.NewStore(pool, outbox, opts.OnUserChange)
-	if err := checkStoredRoles(ctx, pool, opts.RoleSet()); err != nil {
+	store := users.NewStore(db, outbox, opts.OnUserChange)
+	if err := checkStoredRoles(ctx, store, opts.RoleSet()); err != nil {
 		a.Close()
 		return nil, err
 	}
@@ -152,7 +151,7 @@ func (k ownKeys) FetchKeys(context.Context) (map[string]ed25519.PublicKey, error
 // routes is the handler of the service and the route table it registers.
 func routes(cfg config, opts Options, store *users.Store, hasher passwords.Hasher, dummy string, logger *slog.Logger) (http.Handler, []tokencheck.Route, error) {
 	set := opts.RoleSet()
-	claims := opts.claimSource(store.Pool())
+	claims := opts.claimSource(store.DB())
 	keys := ownKeys{cfg.current.ID: cfg.current.Public()}
 	if cfg.previous != nil {
 		keys[cfg.previous.ID] = cfg.previous.Public()
@@ -168,7 +167,7 @@ func routes(cfg config, opts Options, store *users.Store, hasher passwords.Hashe
 		Slots: make(chan struct{}, cfg.maxConcurrent), DummyHash: dummy, Claims: claims,
 	}
 	renew := &refresh.Handler{
-		Service: refresh.NewService(refresh.PostgresStore{Pool: store.Pool()}, verifier, issuer,
+		Service: refresh.NewService(refresh.NewDatabaseStore(store.DB()), verifier, issuer,
 			refresh.Rules{MaxAge: cfg.lifetimes.SessionMaxAge, IdleTimeout: cfg.lifetimes.IdleTimeout}, time.Now).WithClaims(claims),
 		Logger: logger,
 	}
@@ -211,14 +210,14 @@ func (a *App) RoutePatterns() []string {
 	return patterns
 }
 
-// Close stops sending events, closes the connection to RabbitMQ and releases the database pool; stored events not
+// Close stops sending events, closes the connection to RabbitMQ and closes the database; stored events not
 // yet sent go out after the next start.
 func (a *App) Close() {
 	a.closing.Do(func() {
 		a.stop()
 		a.sending.Wait()
 		a.events.Close()
-		a.pool.Close()
+		_ = database.Close(a.db)
 	})
 }
 
@@ -247,12 +246,12 @@ func Run(ctx context.Context, getenv func(string) string, out io.Writer, opts Op
 // Migrate applies the database migrations (command migrate): first the module's, then the project's (opts.Migrations),
 // each with its own bookkeeping.
 func Migrate(ctx context.Context, getenv func(string) string, out io.Writer, opts Options) error {
-	pool, logger, err := openForCommand(ctx, getenv, out)
+	db, logger, err := openForCommand(ctx, getenv, out)
 	if err != nil {
 		return err
 	}
-	defer pool.Close()
-	if err := db.Run(ctx, pool, db.Module(), db.Project(opts.Migrations)); err != nil {
+	defer func() { _ = database.Close(db) }()
+	if err := database.Migrate(ctx, db, migrations.Kit(), migrations.Project(opts.Migrations)); err != nil {
 		observability.Error(ctx, logger, "migration failed", err)
 		return err
 	}
@@ -261,7 +260,7 @@ func Migrate(ctx context.Context, getenv func(string) string, out io.Writer, opt
 }
 
 // openForCommand is the database and the log of a command that ends by itself (migrate, seed), from the environment.
-func openForCommand(ctx context.Context, getenv func(string) string, out io.Writer) (*pgxpool.Pool, *slog.Logger, error) {
+func openForCommand(ctx context.Context, getenv func(string) string, out io.Writer) (*gorm.DB, *slog.Logger, error) {
 	service, err := observability.ServiceFromEnv(getenv)
 	if err != nil {
 		return nil, nil, err
@@ -270,24 +269,16 @@ func openForCommand(ctx context.Context, getenv func(string) string, out io.Writ
 	if databaseURL == "" {
 		return nil, nil, errors.New("DATABASE_URL is required")
 	}
-	pool, err := postgres.Open(ctx, databaseURL)
-	return pool, observability.NewLogger(out, service), err
+	db, err := database.Open(ctx, databaseURL)
+	return db, observability.NewLogger(out, service), err
 }
 
 // checkStoredRoles refuses the start while a user has a role outside the role set; the error names the role, never a
 // user (S-027).
-func checkStoredRoles(ctx context.Context, pool *pgxpool.Pool, set []tokencheck.Role) error {
-	names := make([]string, len(set))
-	for i, r := range set {
-		names[i] = string(r)
-	}
-	var role string
-	err := pool.QueryRow(ctx, "SELECT role FROM users WHERE NOT (role = ANY($1)) ORDER BY role LIMIT 1", names).Scan(&role)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
+func checkStoredRoles(ctx context.Context, store *users.Store, set []tokencheck.Role) error {
+	roles, err := store.RolesOutside(ctx, set)
+	if err != nil || len(roles) == 0 {
 		return err
 	}
-	return fmt.Errorf("auth: a user has the role %q, which is not in the role set", role)
+	return fmt.Errorf("auth: a user has the role %q, which is not in the role set", roles[0])
 }

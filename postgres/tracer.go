@@ -7,8 +7,8 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5"        // policy: allow — der Tracer hängt am Treiber von Postgres
+	"github.com/jackc/pgx/v5/pgconn" // policy: allow — SQLSTATE des Fehlers statt seines Textes
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"

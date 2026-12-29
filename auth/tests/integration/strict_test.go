@@ -7,9 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ingogascher/go-service-kit/tokencheck/tokentest"
-
 	"github.com/ingogascher/go-service-kit/auth/tests/support"
+	"github.com/ingogascher/go-service-kit/tokencheck/tokentest"
 )
 
 // invalidRequest is the exact answer body to a body the auth service cannot read.
@@ -65,7 +64,7 @@ func TestTC015_001_UnknownFieldInTheBody(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			// given: standard users; anna has two open sessions; the caller of the case
 			a := support.Start(t)
-			support.OpenSession(t, a.Pool, tokentest.Anna.ID, tokentest.AnnaSession2, time.Now().Add(-time.Hour))
+			support.OpenSession(t, a.DB, tokentest.Anna.ID, tokentest.AnnaSession2, time.Now().Add(-time.Hour))
 			annaTokens := []string{support.StandardToken(), support.Token(tokentest.Anna, tokentest.AnnaSession2, 0)}
 			token := ""
 			if tc.caller != "" {

@@ -10,17 +10,18 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ingogascher/go-service-kit/observability"
-	"github.com/ingogascher/go-service-kit/tokencheck/tokentest"
-
 	"github.com/ingogascher/go-service-kit/auth"
+	"github.com/ingogascher/go-service-kit/auth/internal/shared/users"
 	"github.com/ingogascher/go-service-kit/auth/tests/support"
+	"github.com/ingogascher/go-service-kit/observability"
+	"github.com/ingogascher/go-service-kit/tokencheck"
+	"github.com/ingogascher/go-service-kit/tokencheck/tokentest"
 )
 
 // start starts the service on prepared database and environment; it returns the error of a failed start.
 func start(t *testing.T, opts ...support.Option) (*support.App, error) {
 	t.Helper()
-	env, pool, appOpts := support.Prepare(t, opts...)
+	env, db, appOpts := support.Prepare(t, opts...)
 	logs := &bytes.Buffer{}
 	logger := observability.NewLogger(logs, observability.Service{Name: "auth-service", Version: "test", Environment: "test"})
 	a, err := auth.New(context.Background(), func(k string) string { return env[k] }, logger, appOpts)
@@ -28,7 +29,7 @@ func start(t *testing.T, opts ...support.Option) (*support.App, error) {
 		return nil, err
 	}
 	t.Cleanup(a.Close)
-	return &support.App{App: a, Handler: a.Handler(), Pool: pool, Logs: logs, Env: env}, nil
+	return &support.App{App: a, Handler: a.Handler(), DB: db, Logs: logs, Env: env}, nil
 }
 
 // firstAdminOptions start the service with or without the standard users and with the settings of the first admin
@@ -93,9 +94,9 @@ func TestFirstAdminFromTheEnvironment(t *testing.T) {
 			wantUsers := 4
 			if tc.wantNewAdmin {
 				wantUsers = 1
-				var role string
-				if err := a.Pool.QueryRow(context.Background(), "SELECT role FROM users").Scan(&role); err != nil || role != "admin" {
-					t.Fatalf("role %q (%v), want admin", role, err)
+				stored, err := users.NewUserRepository(a.DB.DB).All(context.Background())
+				if err != nil || len(stored) != 1 || stored[0].Role != tokencheck.RoleAdmin {
+					t.Fatalf("stored %v (%v), want one admin", stored, err)
 				}
 			}
 			if n := userCount(t, a); n != wantUsers {
@@ -211,7 +212,7 @@ func TestSigningKeysRestartAndChange(t *testing.T) {
 			t1 := support.IssuedToken(login)
 
 			// when
-			a, err := start(t, append([]support.Option{support.OnDatabase(first.Pool)}, tc.keys...)...)
+			a, err := start(t, append([]support.Option{support.OnDatabase(first.DB)}, tc.keys...)...)
 
 			// then
 			if tc.check == nil {

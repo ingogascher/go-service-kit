@@ -9,8 +9,9 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
-	"github.com/jackc/pgx/v5"
+	"gorm.io/gorm"
 
 	"github.com/ingogascher/go-service-kit/auth/internal/shared/passwords"
 	"github.com/ingogascher/go-service-kit/auth/internal/shared/users"
@@ -41,16 +42,13 @@ type Service struct {
 func (s *Service) Restore(ctx context.Context, wanted []User, password string) (Result, error) {
 	var result Result
 	shared := &sharedPassword{hasher: s.Hasher, password: password, matching: map[string]bool{}}
-	err := pgx.BeginFunc(ctx, s.Users.Pool(), func(tx pgx.Tx) error {
-		// Nobody else changes a user meanwhile; reading (and so signing in with a wrong password) goes on.
-		if _, err := tx.Exec(ctx, "LOCK TABLE users IN EXCLUSIVE MODE"); err != nil {
-			return err
-		}
-		stored, err := s.stored(ctx, tx, wanted)
+	err := s.Users.DB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// The admins first, as in every change of a user; nobody else changes them or a test user meanwhile.
+		admins, err := users.NewUserRepository(tx).LockActiveAdmins(ctx)
 		if err != nil {
 			return err
 		}
-		hadAdmin, err := users.HasActiveAdmin(ctx, tx)
+		stored, err := s.stored(ctx, tx, wanted)
 		if err != nil {
 			return err
 		}
@@ -71,8 +69,8 @@ func (s *Service) Restore(ctx context.Context, wanted []User, password string) (
 				result.Changed++
 			}
 		}
-		hasAdmin, err := users.HasActiveAdmin(ctx, tx)
-		if err == nil && hadAdmin && !hasAdmin {
+		left, err := users.NewUserRepository(tx).LockActiveAdmins(ctx)
+		if err == nil && len(admins) > 0 && len(left) == 0 {
 			err = users.ErrLastAdmin
 		}
 		return err
@@ -84,14 +82,13 @@ func (s *Service) Restore(ctx context.Context, wanted []User, password string) (
 }
 
 // stored are the test users that exist, by ID; ErrNameTaken if an account with another ID has the name of one.
-func (s *Service) stored(ctx context.Context, tx pgx.Tx, wanted []User) (map[string]users.User, error) {
+func (s *Service) stored(ctx context.Context, tx *gorm.DB, wanted []User) (map[string]users.User, error) {
 	ids, idOfName := make([]string, 0, len(wanted)), make(map[string]string, len(wanted))
 	names := make([]string, 0, len(wanted))
 	for _, u := range wanted {
-		name := strings.ToLower(u.Name)
-		ids, names, idOfName[name] = append(ids, u.ID), append(names, name), u.ID
+		ids, names, idOfName[strings.ToLower(u.Name)] = append(ids, u.ID), append(names, u.Name), u.ID
 	}
-	found, err := users.Matching(ctx, tx, ids, names)
+	found, err := users.NewUserRepository(tx).Matching(ctx, ids, names)
 	if err != nil {
 		return nil, err
 	}
@@ -106,20 +103,21 @@ func (s *Service) stored(ctx context.Context, tx pgx.Tx, wanted []User) (map[str
 }
 
 // create stores a missing test user.
-func (s *Service) create(ctx context.Context, tx pgx.Tx, want User, shared *sharedPassword) error {
+func (s *Service) create(ctx context.Context, tx *gorm.DB, want User, shared *sharedPassword) error {
 	hash, err := shared.hash()
 	if err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, "INSERT INTO users (id, name, role, active, password_hash) VALUES ($1, $2, $3, $4, $5)",
-		want.ID, want.Name, string(want.Role), want.Active, hash); err != nil {
+	now := time.Now().UTC()
+	u := users.User{ID: want.ID, Name: want.Name, Role: want.Role, Active: want.Active, PasswordHash: hash, CreatedAt: now, UpdatedAt: now}
+	if err := users.NewUserRepository(tx).Save(ctx, u); err != nil {
 		return err
 	}
-	return s.record(ctx, tx, want, users.ChangeCreated)
+	return s.Users.RecordChange(ctx, tx, u, users.ChangeCreated)
 }
 
 // reset gives an existing test user back what differs and tells whether anything did.
-func (s *Service) reset(ctx context.Context, tx pgx.Tx, was users.User, want User, shared *sharedPassword) (bool, error) {
+func (s *Service) reset(ctx context.Context, tx *gorm.DB, was users.User, want User, shared *sharedPassword) (bool, error) {
 	kinds := changeKinds(was, want)
 	samePassword := shared.matches(was.PasswordHash)
 	if samePassword && !was.MustChangePassword && was.Name == want.Name && len(kinds) == 0 {
@@ -132,24 +130,20 @@ func (s *Service) reset(ctx context.Context, tx pgx.Tx, was users.User, want Use
 			return false, err
 		}
 	}
-	if _, err := tx.Exec(ctx, `UPDATE users SET name = $2, role = $3, active = $4, password_hash = $5, must_change_password = false,
-		updated_at = now() WHERE id = $1`, want.ID, want.Name, string(want.Role), want.Active, hash); err != nil {
+	u := users.User{ID: want.ID, Name: want.Name, Role: want.Role, Active: want.Active, PasswordHash: hash,
+		CreatedAt: was.CreatedAt, UpdatedAt: time.Now().UTC()}
+	if err := users.NewUserRepository(tx).Save(ctx, u); err != nil {
 		return false, err
 	}
 	if !samePassword || !want.Active {
-		if err := users.EndSessions(ctx, tx, want.ID, ""); err != nil {
+		if err := users.NewSessionRepository(tx).EndAll(ctx, want.ID, ""); err != nil {
 			return false, err
 		}
 	}
 	if len(kinds) == 0 {
 		return true, nil
 	}
-	return true, s.record(ctx, tx, want, kinds...)
-}
-
-// record reports the created or changed test user.
-func (s *Service) record(ctx context.Context, tx pgx.Tx, u User, kinds ...string) error {
-	return s.Users.RecordChange(ctx, tx, users.User{ID: u.ID, Name: u.Name, Role: u.Role, Active: u.Active}, kinds...)
+	return true, s.Users.RecordChange(ctx, tx, u, kinds...)
 }
 
 // changeKinds are the kinds of the change from the stored to the wanted user that others are told about.

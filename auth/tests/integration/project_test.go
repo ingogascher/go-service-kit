@@ -11,11 +11,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ingogascher/go-service-kit/auth"
+	"github.com/ingogascher/go-service-kit/auth/internal/shared/users"
+	"github.com/ingogascher/go-service-kit/auth/tests/support"
+	"github.com/ingogascher/go-service-kit/messaging"
 	"github.com/ingogascher/go-service-kit/tokencheck"
 	"github.com/ingogascher/go-service-kit/tokencheck/tokentest"
-
-	"github.com/ingogascher/go-service-kit/auth"
-	"github.com/ingogascher/go-service-kit/auth/tests/support"
 )
 
 // testProject builds the service with the parts of the test project the test uses.
@@ -110,9 +111,9 @@ func TestTC012_018_RoleInTheDatabaseOutsideTheSet(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			// given: the disposable database with the standard users (roles admin, user, guest); the role set of the case
-			pool := support.ResetDatabase(t)
-			support.SeedStandardUsers(t, pool)
-			env, _, opts := support.Prepare(t, support.OnDatabase(pool))
+			db := support.ResetDatabase(t)
+			support.SeedStandardUsers(t, db)
+			env, _, opts := support.Prepare(t, support.OnDatabase(db))
 			opts.Roles = tc.roles
 
 			// when: the service starts
@@ -201,9 +202,9 @@ func TestTC012_022_OwnClaimsInTheToken(t *testing.T) {
 					o.Claims = auth.Claims{Names: tc.names, Values: deliver(tc.delivers)}
 				}
 			}))
-			support.SetTenant(t, a.Pool, tokentest.Anna.ID, tc.tenant)
+			support.SetTenant(t, a.DB, tokentest.Anna.ID, tc.tenant)
 			if tc.changedTo != "" {
-				support.SetTenant(t, a.Pool, tokentest.Anna.ID, tc.changedTo)
+				support.SetTenant(t, a.DB, tokentest.Anna.ID, tc.changedTo)
 			}
 
 			// when: anna signs in, or renews in her open session
@@ -308,7 +309,7 @@ func TestTC056_003_AnswersWithoutOwnClaims(t *testing.T) {
 			a := support.Start(t, testProject(func(p auth.Options, o *auth.Options) {
 				o.Claims, o.Migrations = p.Claims, p.Migrations
 			}))
-			support.SetTenant(t, a.Pool, tokentest.Anna.ID, "nord")
+			support.SetTenant(t, a.DB, tokentest.Anna.ID, "nord")
 
 			// when
 			resp := tc.answer(a) //nolint:bodyclose // the body of a recorded response needs no close
@@ -366,7 +367,7 @@ func TestTC012_027_HookOnUserChange(t *testing.T) {
 			tc.change(a, token)
 
 			// then
-			if got, want := support.HookCalls(t, a.Pool), tc.want(a); !slices.Equal(got, want) {
+			if got, want := support.HookCalls(t, a.DB), tc.want(a); !slices.Equal(got, want) {
 				t.Fatalf("hook calls %v, want %v", got, want)
 			}
 		})
@@ -394,7 +395,7 @@ func TestTC012_028_HookFailsOrChangeFailsAfterIt(t *testing.T) {
 		if w.Code != http.StatusInternalServerError {
 			t.Fatalf("status %d, want 500", w.Code)
 		}
-		if userID(a, "clara") != "" || len(support.HookCalls(t, a.Pool)) != 0 || outboxCount(t, a) != events {
+		if userID(a, "clara") != "" || len(support.HookCalls(t, a.DB)) != 0 || outboxCount(t, a) != events {
 			t.Fatal("clara, a row of the hook or an event stayed")
 		}
 	})
@@ -413,13 +414,13 @@ func TestTC012_028_HookFailsOrChangeFailsAfterIt(t *testing.T) {
 		if w.Code < 400 {
 			t.Fatalf("status %d, want an error", w.Code)
 		}
-		if userID(a, "clara") != "" || len(support.HookCalls(t, a.Pool)) != 0 {
+		if userID(a, "clara") != "" || len(support.HookCalls(t, a.DB)) != 0 {
 			t.Fatal("clara or a row of the hook stayed")
 		}
 	})
 	t.Run("first admin at the start", func(t *testing.T) {
 		// given: the hook reports an error; an empty database, the first admin from the environment
-		env, pool, opts := support.Prepare(t, support.WithoutUsers(),
+		env, db, opts := support.Prepare(t, support.WithoutUsers(),
 			testProject(func(p auth.Options, o *auth.Options) { o.OnUserChange, o.Migrations = failingHook, p.Migrations }),
 			support.WithEnv("AUTH_INITIAL_ADMIN_NAME", "chefin"), support.WithEnv("AUTH_INITIAL_ADMIN_PASSWORD", "chefin-geheim-2026"))
 
@@ -433,9 +434,8 @@ func TestTC012_028_HookFailsOrChangeFailsAfterIt(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "profile store refused") {
 			t.Fatalf("error %v, want the error of the hook", err)
 		}
-		var n int
-		if err := pool.QueryRow(context.Background(), "SELECT count(*) FROM users").Scan(&n); err != nil || n != 0 {
-			t.Fatalf("%d users (%v), want none", n, err)
+		if n := userCount(t, &support.App{DB: db}); n != 0 {
+			t.Fatalf("%d users, want none", n)
 		}
 	})
 }
@@ -447,7 +447,7 @@ func hookReportsUniqueViolation(t *testing.T) {
 	// in as admin
 	duplicateHook := func(ctx context.Context, d auth.DB, c auth.UserChange) error {
 		for range 2 {
-			if _, err := d.Exec(ctx, "INSERT INTO testprojekt_tenants (user_id, tenant) VALUES ($1, 'nord')", c.UserID); err != nil {
+			if err := support.AddTenant(d.WithContext(ctx), c.UserID, "nord"); err != nil {
 				return err
 			}
 		}
@@ -480,45 +480,36 @@ func countedAsFailure(a *support.App) bool {
 
 // userID is the ID of the user with the name, "" if there is none.
 func userID(a *support.App, name string) string {
-	var id string
-	_ = a.Pool.QueryRow(context.Background(), "SELECT id::text FROM users WHERE name = $1", name).Scan(&id)
-	return id
+	u, _, _ := users.NewUserRepository(a.DB.DB).ByName(context.Background(), name)
+	return u.ID
 }
 
 // passwordHash is the stored hash of the user.
 func passwordHash(t *testing.T, a *support.App, id string) string {
 	t.Helper()
-	var hash string
-	if err := a.Pool.QueryRow(context.Background(), "SELECT password_hash FROM users WHERE id = $1", id).Scan(&hash); err != nil {
-		t.Fatal(err)
-	}
-	return hash
+	return userByID(t, a, id).PasswordHash
 }
 
 // sessionCount counts the sessions of the user.
 func sessionCount(t *testing.T, a *support.App, id string) int {
 	t.Helper()
-	var n int
-	if err := a.Pool.QueryRow(context.Background(), "SELECT count(*) FROM sessions WHERE user_id = $1", id).Scan(&n); err != nil {
-		t.Fatal(err)
-	}
-	return n
+	return len(sessionsOf(t, a, id))
 }
 
 // sessionOpen tells whether the session is open.
 func sessionOpen(t *testing.T, a *support.App, id string) bool {
 	t.Helper()
-	var open bool
-	if err := a.Pool.QueryRow(context.Background(), "SELECT ended_at IS NULL FROM sessions WHERE id = $1", id).Scan(&open); err != nil {
-		t.Fatal(err)
+	session, ok, err := users.NewSessionRepository(a.DB.DB).ByKey(context.Background(), id)
+	if err != nil || !ok {
+		t.Fatalf("session %s: stored %t (%v)", id, ok, err)
 	}
-	return open
+	return session.EndedAt == nil
 }
 
 // dropOutbox removes the table of the waiting events.
 func dropOutbox(t *testing.T, a *support.App) {
 	t.Helper()
-	if _, err := a.Pool.Exec(context.Background(), "DROP TABLE event_outbox"); err != nil {
+	if err := a.DB.Migrator().DropTable(messaging.OutboxTable); err != nil {
 		t.Fatalf("given: %v", err)
 	}
 }

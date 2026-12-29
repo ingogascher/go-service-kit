@@ -14,6 +14,7 @@ import (
 	"github.com/ingogascher/go-service-kit/auth/internal/features/testusers"
 	"github.com/ingogascher/go-service-kit/auth/internal/shared/passwords"
 	"github.com/ingogascher/go-service-kit/auth/internal/shared/users"
+	"github.com/ingogascher/go-service-kit/database"
 	"github.com/ingogascher/go-service-kit/messaging"
 	"github.com/ingogascher/go-service-kit/observability"
 	"github.com/ingogascher/go-service-kit/tokencheck"
@@ -90,13 +91,13 @@ func seedTestUsers(ctx context.Context, getenv func(string) string, out io.Write
 	if err != nil {
 		return err
 	}
-	pool, logger, err := openForCommand(ctx, getenv, out)
+	db, logger, err := openForCommand(ctx, getenv, out)
 	if err != nil {
 		return err
 	}
-	defer pool.Close()
+	defer func() { _ = database.Close(db) }()
 	// Without a connection to RabbitMQ: the events are stored here and sent by the running service.
-	store := users.NewStore(pool, messaging.NewOutbox(pool, nil), opts.OnUserChange)
+	store := users.NewStore(db, messaging.NewOutbox(db, nil), opts.OnUserChange)
 	service := testusers.Service{Users: store, Hasher: opts.hasher()}
 	result, err := service.Restore(ctx, wanted, opts.TestUsers.Password)
 	if err != nil {

@@ -3,7 +3,7 @@ package postgres
 import (
 	"testing"
 
-	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5" // policy: allow — der Test ruft den Tracer wie der Treiber von Postgres
 
 	"github.com/ingogascher/go-service-kit/messaging/messagingtest"
 )

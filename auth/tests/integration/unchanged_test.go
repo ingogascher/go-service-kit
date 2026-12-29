@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ingogascher/go-service-kit/tokencheck/tokentest"
-
 	"github.com/ingogascher/go-service-kit/auth"
 	"github.com/ingogascher/go-service-kit/auth/tests/support"
+	"github.com/ingogascher/go-service-kit/database/databasetest"
+	"github.com/ingogascher/go-service-kit/tokencheck/tokentest"
 )
 
 // userEvent is the part of a user event in the outbox the checks look at.
@@ -108,7 +108,7 @@ func TestTC015_005_CallWithoutChange(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			// given: standard users; anna has two open sessions; the hook records every call; outbox and log lines empty
 			a := support.Start(t, withRecordingHook())
-			support.OpenSession(t, a.Pool, tokentest.Anna.ID, tokentest.AnnaSession2, time.Now().Add(-time.Hour))
+			support.OpenSession(t, a.DB, tokentest.Anna.ID, tokentest.AnnaSession2, time.Now().Add(-time.Hour))
 			annaTokens := []string{support.StandardToken(), support.Token(tokentest.Anna, tokentest.AnnaSession2, 0)}
 			token := adminToken(t, a)
 
@@ -130,7 +130,7 @@ func TestTC015_005_CallWithoutChange(t *testing.T) {
 			if got := userEvents(t, a); !slices.Equal(got, tc.wantEvts) {
 				t.Errorf("user events %v, want %v", got, tc.wantEvts)
 			}
-			if got := support.HookCalls(t, a.Pool); !slices.Equal(got, tc.wantHook) {
+			if got := support.HookCalls(t, a.DB); !slices.Equal(got, tc.wantHook) {
 				t.Errorf("hook calls %v, want %v", got, tc.wantHook)
 			}
 			if got := managementLines(t, a); !slices.Equal(got, tc.wantLogs) {
@@ -164,7 +164,7 @@ func waitForLockWaiter(ctx context.Context, t *testing.T, d auth.DB) {
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
 		var waiting int
-		if err := d.QueryRow(ctx, "SELECT count(*) FROM pg_locks WHERE NOT granted").Scan(&waiting); err != nil {
+		if err := d.WithContext(ctx).Raw("SELECT count(*) FROM pg_locks WHERE NOT granted").Scan(&waiting).Error; err != nil { // policy: allow — nur Postgres zeigt wartende Sperren
 			t.Errorf("lock wait: %v", err)
 			return
 		}
@@ -178,6 +178,7 @@ func waitForLockWaiter(ctx context.Context, t *testing.T, d auth.DB) {
 
 // 015 TC-006 — of two equal calls at the same time, exactly one triggers event, hook and log line (S-016).
 func TestTC015_006_TwoEqualCallsAtTheSameTime(t *testing.T) {
+	databasetest.OnlyPostgres(t, "SQLite kennt keine Zeilensperre")
 	cases := []struct {
 		name     string
 		path     string
@@ -219,7 +220,7 @@ func TestTC015_006_TwoEqualCallsAtTheSameTime(t *testing.T) {
 			if n := len(userEvents(t, a)); n != 1 {
 				t.Errorf("%d user events, want 1", n)
 			}
-			if n := len(support.HookCalls(t, a.Pool)); n != 1 {
+			if n := len(support.HookCalls(t, a.DB)); n != 1 {
 				t.Errorf("%d hook calls, want 1", n)
 			}
 			if got := managementLines(t, a); !slices.Equal(got, []string{tc.wantLog}) {

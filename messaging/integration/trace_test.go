@@ -4,16 +4,15 @@ package integration
 
 import (
 	"context"
-	"os"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"go.opentelemetry.io/otel/trace"
+	"gorm.io/gorm"
 
+	"github.com/ingogascher/go-service-kit/database/databasetest"
 	"github.com/ingogascher/go-service-kit/messaging"
 	"github.com/ingogascher/go-service-kit/messaging/messagingtest"
 )
@@ -46,8 +45,8 @@ func TestTC057_009_EventInTheTraceFromSendingToReceiving(t *testing.T) {
 				return nil
 			})
 			subscribe(t, b, p+"statistik", event, logs, func(context.Context, messaging.Delivery) error { return nil })
-			pool := outboxDatabase(t)
-			outbox := messaging.NewOutbox(pool, messagingtest.Connect(t, b.Config(p+"konto", "", logs), logs))
+			db := outboxDatabase(t)
+			outbox := messaging.NewOutbox(db, messagingtest.Connect(t, b.Config(p+"konto", "", logs), logs))
 			ctx, request := t.Context(), trace.SpanContext{}
 			if tc.inRequest {
 				var span trace.Span
@@ -55,7 +54,7 @@ func TestTC057_009_EventInTheTraceFromSendingToReceiving(t *testing.T) {
 				request = span.SpanContext()
 				span.End()
 			}
-			id := storeEvent(ctx, t, pool, outbox, event)
+			id := storeEvent(ctx, t, db, outbox, event)
 
 			// when: the outbox sends it and both receivers process it (mahnung twice)
 			runOutbox(t, outbox)
@@ -98,27 +97,21 @@ func spansOf(spans *tracetest.SpanRecorder, eventID string, kind trace.SpanKind)
 }
 
 // outboxDatabase is the disposable database with an empty outbox table.
-func outboxDatabase(t *testing.T) *pgxpool.Pool {
+func outboxDatabase(t *testing.T) *gorm.DB {
 	t.Helper()
-	pool, err := pgxpool.New(t.Context(), os.Getenv("TEST_DATABASE_URL"))
-	if err != nil {
-		t.Fatalf("given: %v", err)
-	}
-	t.Cleanup(pool.Close)
-	if _, err := pool.Exec(t.Context(), "DROP TABLE IF EXISTS "+messaging.OutboxTable+"; CREATE TABLE "+messaging.OutboxTable+` (
-		position bigserial PRIMARY KEY, id uuid NOT NULL UNIQUE, name text NOT NULL, occurred_at timestamptz NOT NULL,
-		body jsonb NOT NULL, trace jsonb NOT NULL DEFAULT '{}')`); err != nil {
+	db := databasetest.Empty(t, databasetest.URL(t))
+	if err := messaging.CreateOutboxTable(db); err != nil {
 		t.Fatalf("given: outbox table: %v", err)
 	}
-	return pool
+	return db
 }
 
 // storeEvent stores a new event that came about in ctx in the outbox and returns its ID.
-func storeEvent(ctx context.Context, t *testing.T, pool *pgxpool.Pool, outbox *messaging.Outbox, name string) string {
+func storeEvent(ctx context.Context, t *testing.T, db *gorm.DB, outbox *messaging.Outbox, name string) string {
 	t.Helper()
 	e, err := messaging.NewEvent(ctx, name, map[string]string{"konto_id": "k-1"})
 	if err == nil {
-		err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error { return outbox.Add(ctx, tx, e) })
+		err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error { return outbox.Add(ctx, tx, e) })
 	}
 	if err != nil {
 		t.Fatalf("given: stored event: %v", err)

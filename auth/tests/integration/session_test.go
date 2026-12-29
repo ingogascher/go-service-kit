@@ -7,9 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ingogascher/go-service-kit/tokencheck/tokentest"
-
+	"github.com/ingogascher/go-service-kit/auth/internal/shared/users"
 	"github.com/ingogascher/go-service-kit/auth/tests/support"
+	"github.com/ingogascher/go-service-kit/tokencheck"
+	"github.com/ingogascher/go-service-kit/tokencheck/tokentest"
 )
 
 // The refresh route answers with a new token, with name and role from the database. The form of the answer:
@@ -31,7 +32,9 @@ func TestRefreshRoute(t *testing.T) {
 			// given: standard users, anna's open session; the situation of the case
 			a := support.Start(t)
 			if tc.roleInDB != "" {
-				if _, err := a.Pool.Exec(context.Background(), "UPDATE users SET role = $1 WHERE id = $2", tc.roleInDB, tokentest.Anna.ID); err != nil {
+				anna := userByID(t, a, tokentest.Anna.ID)
+				anna.Role = tokencheck.Role(tc.roleInDB)
+				if err := users.NewUserRepository(a.DB.DB).Save(context.Background(), anna); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -123,7 +126,7 @@ func sessionStaysOpen(t *testing.T, a *support.App, w *httptest.ResponseRecorder
 	if w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("status %d, want 503", w.Code)
 	}
-	again := support.Start(t, support.OnDatabase(a.Pool))
+	again := support.Start(t, support.OnDatabase(a.DB))
 	if got := again.Refresh(support.StandardToken()).Code; got != http.StatusOK {
 		t.Fatalf("refresh with the database back %d, want 200", got)
 	}
@@ -210,7 +213,7 @@ func rejectedTooShort(t *testing.T, a *support.App, w *httptest.ResponseRecorder
 func changePasswordGiven(t *testing.T, tc changePasswordCase) (a *support.App, tokenA, tokenB string, body map[string]any) {
 	t.Helper()
 	a = support.Start(t)
-	support.OpenSession(t, a.Pool, tokentest.Anna.ID, tokentest.AnnaSession2, time.Now().Add(-time.Hour))
+	support.OpenSession(t, a.DB, tokentest.Anna.ID, tokentest.AnnaSession2, time.Now().Add(-time.Hour))
 	tokenA = support.StandardToken()
 	tokenB = support.Token(tokentest.Anna, tokentest.AnnaSession2, 0)
 	for range tc.failuresBefore {

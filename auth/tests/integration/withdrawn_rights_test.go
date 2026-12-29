@@ -3,9 +3,11 @@ package integration
 import (
 	"context"
 	"net/http"
+	"slices"
 	"testing"
 
 	"github.com/ingogascher/go-service-kit/auth"
+	"github.com/ingogascher/go-service-kit/auth/internal/shared/users"
 	"github.com/ingogascher/go-service-kit/auth/tests/support"
 	"github.com/ingogascher/go-service-kit/tokencheck"
 	"github.com/ingogascher/go-service-kit/tokencheck/tokentest"
@@ -97,10 +99,9 @@ func TestTC002_043_WithdrawnWhileSigningIn(t *testing.T) {
 			if w.Code != http.StatusUnauthorized || support.Body(t, w)["error"] != "invalid_credentials" {
 				t.Errorf("answer %d, want 401 invalid_credentials", w.Code)
 			}
-			var open int
-			if err := a.Pool.QueryRow(context.Background(), "SELECT count(*) FROM sessions WHERE user_id = $1 AND ended_at IS NULL",
-				tokentest.Gast.ID).Scan(&open); err != nil || open != 0 {
-				t.Errorf("open sessions %d (%v), want 0", open, err)
+			open := slices.DeleteFunc(sessionsOf(t, a, tokentest.Gast.ID), func(s users.Session) bool { return s.EndedAt != nil })
+			if len(open) != 0 {
+				t.Errorf("open sessions %d, want 0", len(open))
 			}
 		})
 	}

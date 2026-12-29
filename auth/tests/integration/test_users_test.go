@@ -2,17 +2,21 @@ package integration
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"slices"
 	"strings"
 	"testing"
 
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/google/uuid"
+	"gorm.io/gorm/clause"
 
 	"github.com/ingogascher/go-service-kit/auth"
 	"github.com/ingogascher/go-service-kit/auth/internal/shared/passwords"
+	"github.com/ingogascher/go-service-kit/auth/internal/shared/users"
 	"github.com/ingogascher/go-service-kit/auth/tests/support"
+	"github.com/ingogascher/go-service-kit/messaging"
 	"github.com/ingogascher/go-service-kit/tokencheck"
 )
 
@@ -43,17 +47,14 @@ func seed(command seedCommand, env map[string]string) error {
 }
 
 // insertTestUsers stores the test users of the list as a run before would have.
-func insertTestUsers(t *testing.T, pool *pgxpool.Pool) {
+func insertTestUsers(t *testing.T, db *support.Database) {
 	t.Helper()
 	hash, err := passwords.NewArgon2id().Hash(testUsers().Password)
 	if err != nil {
 		t.Fatalf("given: %v", err)
 	}
 	for _, u := range testUsers().List {
-		if _, err := pool.Exec(context.Background(), "INSERT INTO users (id, name, role, active, password_hash) VALUES ($1, $2, $3, $4, $5)",
-			u.ID, u.Name, string(u.Role), !u.Deactivated, hash); err != nil {
-			t.Fatalf("given: test user %s: %v", u.Name, err)
-		}
+		support.InsertUser(t, db, users.User{ID: u.ID, Name: u.Name, Role: u.Role, Active: !u.Deactivated, PasswordHash: hash})
 	}
 }
 
@@ -69,38 +70,38 @@ func changeRoleAndPassword(t *testing.T, a *support.App) {
 			t.Fatalf("given: %s: status %d", path, w.Code)
 		}
 	}
-	if _, err := a.Pool.Exec(context.Background(), "DELETE FROM event_outbox"); err != nil {
+	everything := clause.Gt{Column: "position", Value: 0}
+	if err := a.DB.Table(messaging.OutboxTable).Where(everything).Delete(nil).Error; err != nil {
 		t.Fatalf("given: %v", err)
 	}
 }
 
 // storedText is everything stored in users and event_outbox, without the users whose ID is in except.
-func storedText(t *testing.T, pool *pgxpool.Pool, except ...string) string {
+func storedText(t *testing.T, db *support.Database, except ...string) string {
 	t.Helper()
-	var users, events string
-	if err := pool.QueryRow(context.Background(), `SELECT
-		(SELECT coalesce(string_agg(u::text, E'\n' ORDER BY id), '') FROM users u WHERE NOT id::text = ANY($1::text[])),
-		(SELECT coalesce(string_agg(e::text, E'\n' ORDER BY position), '') FROM event_outbox e)`, append([]string{}, except...)).
-		Scan(&users, &events); err != nil {
+	var stored, events []map[string]any
+	accounts := db.Table("users").Order(clause.OrderByColumn{Column: clause.Column{Name: "id"}})
+	if len(except) > 0 {
+		accounts = accounts.Not(map[string]any{"id": except})
+	}
+	if err := accounts.Find(&stored).Error; err != nil {
 		t.Fatal(err)
 	}
 	if len(except) > 0 {
-		return users
+		return fmt.Sprint(stored)
 	}
-	return users + "\n" + events
+	if err := db.Table(messaging.OutboxTable).Order(clause.OrderByColumn{Column: clause.Column{Name: "position"}}).Find(&events).Error; err != nil {
+		t.Fatal(err)
+	}
+	return fmt.Sprint(stored, events)
 }
 
 // checkTestUser: the user is stored as in the list and signs in with the shared password unless deactivated.
 func checkTestUser(t *testing.T, a *support.App, u auth.TestUser) {
 	t.Helper()
-	var name, role string
-	var active bool
-	if err := a.Pool.QueryRow(context.Background(), "SELECT name, role, active FROM users WHERE id = $1", u.ID).Scan(&name, &role, &active); err != nil {
-		t.Errorf("%s: %v", u.Name, err)
-		return
-	}
-	if name != u.Name || role != string(u.Role) || active == u.Deactivated {
-		t.Errorf("%s stored as %s, role %s, active %t", u.Name, name, role, active)
+	stored := userByID(t, a, u.ID)
+	if stored.Name != u.Name || stored.Role != u.Role || stored.Active == u.Deactivated {
+		t.Errorf("%s stored as %s, role %s, active %t", u.Name, stored.Name, stored.Role, stored.Active)
 	}
 	want := http.StatusOK
 	if u.Deactivated {
@@ -123,9 +124,9 @@ func TestTC002_019_TestUsersCreatedAndRestored(t *testing.T) {
 			{UserID: emil.ID, Role: "user", Status: "deactivated"},
 			{UserID: dora.ID, Role: "user", Status: "active"},
 		}},
-		{"all there", func(t *testing.T, a *support.App) { insertTestUsers(t, a.Pool) }, nil},
+		{"all there", func(t *testing.T, a *support.App) { insertTestUsers(t, a.DB) }, nil},
 		{"role and password of one changed since", func(t *testing.T, a *support.App) {
-			insertTestUsers(t, a.Pool)
+			insertTestUsers(t, a.DB)
 			changeRoleAndPassword(t, a)
 		}, []userEvent{{UserID: dora.ID, Role: "user", Status: "active"}}},
 	}
@@ -135,7 +136,7 @@ func TestTC002_019_TestUsersCreatedAndRestored(t *testing.T) {
 			a := support.Start(t, support.WithEnv(environmentName, "test"))
 			tc.before(t, a)
 			testIDs := []string{leiterin.ID, emil.ID, dora.ID}
-			others := storedText(t, a.Pool, testIDs...)
+			others := storedText(t, a.DB, testIDs...)
 
 			// when
 			err := seed(auth.SeedTestUsers, a.Env)
@@ -147,7 +148,7 @@ func TestTC002_019_TestUsersCreatedAndRestored(t *testing.T) {
 			for _, u := range testUsers().List {
 				checkTestUser(t, a, u)
 			}
-			if storedText(t, a.Pool, testIDs...) != others {
+			if storedText(t, a.DB, testIDs...) != others {
 				t.Error("another account changed")
 			}
 			if got := userEvents(t, a); !slices.Equal(got, tc.wantEvts) {
@@ -160,11 +161,9 @@ func TestTC002_019_TestUsersCreatedAndRestored(t *testing.T) {
 // 002 TC-020 — another account has the name of a test user: nothing is written (S-015).
 func TestTC002_020_NameOfATestUserTaken(t *testing.T) {
 	// given: another account "Dora"; the list names emil before dora
-	env, pool, _ := support.Prepare(t, support.WithEnv(environmentName, "test"))
-	if _, err := pool.Exec(context.Background(), "INSERT INTO users (name, role, password_hash) VALUES ('Dora', 'user', 'kein-hash')"); err != nil {
-		t.Fatalf("given: %v", err)
-	}
-	before := storedText(t, pool)
+	env, db, _ := support.Prepare(t, support.WithEnv(environmentName, "test"))
+	support.InsertUser(t, db, users.User{ID: uuid.NewString(), Name: "Dora", Role: tokencheck.RoleUser, Active: true, PasswordHash: "kein-hash"})
+	before := storedText(t, db)
 
 	// when
 	err := seed(auth.SeedTestUsers, env)
@@ -173,7 +172,7 @@ func TestTC002_020_NameOfATestUserTaken(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), dora.Name) {
 		t.Errorf("error %v, want one naming %s", err, dora.Name)
 	}
-	if storedText(t, pool) != before {
+	if storedText(t, db) != before {
 		t.Error("the database changed")
 	}
 }
@@ -181,12 +180,15 @@ func TestTC002_020_NameOfATestUserTaken(t *testing.T) {
 // 002 TC-020 — the list would take the last active admin away: nothing is written (S-015).
 func TestTC002_020_LastAdminStays(t *testing.T) {
 	// given: dora, a user in the list, is the only active admin; the list names no admin
-	env, pool, _ := support.Prepare(t, support.WithoutUsers(), support.WithEnv(environmentName, "test"))
-	insertTestUsers(t, pool)
-	if _, err := pool.Exec(context.Background(), "UPDATE users SET role = CASE WHEN id = $1 THEN 'admin' ELSE 'user' END", dora.ID); err != nil {
-		t.Fatalf("given: %v", err)
+	env, db, _ := support.Prepare(t, support.WithoutUsers(), support.WithEnv(environmentName, "test"))
+	for _, u := range []auth.TestUser{leiterin, emil, dora} {
+		role := tokencheck.RoleUser
+		if u.ID == dora.ID {
+			role = tokencheck.RoleAdmin
+		}
+		support.InsertUser(t, db, users.User{ID: u.ID, Name: u.Name, Role: role, Active: !u.Deactivated, PasswordHash: "kein-hash"})
 	}
-	before := storedText(t, pool)
+	before := storedText(t, db)
 	list := testUsers()
 	list.List = []auth.TestUser{emil, dora}
 
@@ -197,7 +199,7 @@ func TestTC002_020_LastAdminStays(t *testing.T) {
 	if err == nil {
 		t.Error("the last active admin was taken away")
 	}
-	if storedText(t, pool) != before {
+	if storedText(t, db) != before {
 		t.Error("the database changed")
 	}
 }
@@ -255,9 +257,9 @@ func TestTC002_022_OnlyInDevAndTest(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			// given: a database without users; the environment of the case
-			env, pool, _ := support.Prepare(t, support.WithoutUsers(), support.WithEnv(environmentName, tc.environment),
+			env, db, _ := support.Prepare(t, support.WithoutUsers(), support.WithEnv(environmentName, tc.environment),
 				support.WithEnv("OTEL_RESOURCE_ATTRIBUTES", "service.version=test,deployment.environment.name="+tc.stack))
-			before := storedText(t, pool)
+			before := storedText(t, db)
 
 			// when
 			err := seed(tc.command, env)
@@ -267,7 +269,7 @@ func TestTC002_022_OnlyInDevAndTest(t *testing.T) {
 				if err == nil || !strings.Contains(err.Error(), environmentName) {
 					t.Errorf("error %v, want one naming %s", err, environmentName)
 				}
-				if storedText(t, pool) != before {
+				if storedText(t, db) != before {
 					t.Error("the database changed")
 				}
 				return
@@ -275,7 +277,7 @@ func TestTC002_022_OnlyInDevAndTest(t *testing.T) {
 			if err != nil {
 				t.Fatalf("refused: %v", err)
 			}
-			if got := userCount(t, &support.App{Pool: pool}); got != tc.wantUsers {
+			if got := userCount(t, &support.App{DB: db}); got != tc.wantUsers {
 				t.Errorf("%d users, want %d", got, tc.wantUsers)
 			}
 		})
