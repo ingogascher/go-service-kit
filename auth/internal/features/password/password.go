@@ -80,6 +80,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		user, err = h.Users.ChangePassword(ctx, user.ID, user.PasswordHash, hash, id.SessionID)
 	}
+	if errors.Is(err, users.ErrNotFound) { // deleted since it was read above
+		jsonhttp.Error(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
 	if errors.Is(err, users.ErrPasswordChanged) {
 		web.Event(ctx, h.Logger, Event, id.UserID, web.ResultFailure)
 		jsonhttp.Error(w, http.StatusUnauthorized, "invalid_credentials")
