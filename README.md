@@ -14,7 +14,8 @@ verdrahtet nur noch: Konfiguration, Routentabelle, Rollen-Set und seine Erweiter
 | `contracts`, `cmd/contracts` | schreibt die Events des Moduls in die Registry eines Vertrags-Repos (`sync`) bzw. vergleicht (`check`) |
 | `tokencheck` | Token-Prüfung, Routentabelle der Services (`Register`), Rollen-Set; `tokencheck/tokentest` für Tests |
 | `messaging`, `rabbitmqsetup`, `cmd/rabbitmq-setup` | Events über RabbitMQ: Outbox, Empfang, Aufbau aus der Registry |
-| `postgres` | Datenbank eines Service öffnen (`postgres.Open(ctx, url)`), jeder Aufruf steht im Trace |
+| `database` | Datenbank eines Service über das ORM (GORM): öffnen (`database.Open`), Basistyp der Repositories, Migrationen in Go; `database/databasetest` für Tests: *Datenbank* |
+| `cmd/policy` | prüft im Gate: Datenbank nur über das ORM und nur in Repositories: *Datenbank* |
 | `live` | Live-Kanal: Meldungen an angemeldete Browser als Server-Sent Events, Live-Events mit Rollen aus `LIVE_EVENTS`; Einstieg des live-service `live.Main(live.Project{…})` |
 | `staticapp`, `cmd/static-app` | liefert eine gebaute Single-Page-App aus: *Eine gebaute App ausliefern* |
 | `service` | Start eines Go-Service aus der Umgebung: Logs, Traces, Token-Prüfung mit den Schlüsseln des Auth-Service, Verbindung zu RabbitMQ; `service.FromEnv(…)`, dann `Setup.LoadKeys(ctx)`; `service/servicetest` für Tests |
@@ -202,19 +203,45 @@ return server.Serve(ctx, setup.Logger, server.ListenAddress(os.Getenv), h)
 - **Tests:** `service/servicetest` bringt die Standard-Umgebung (`Standard`), einen Ersatz-Auth-Service mit dem
   Schlüssel `K1` aus `tokentest` und Tokens der Standard-Benutzer, ausgestellt jetzt.
 
-### Datenbank im Trace (`postgres.Open`)
-Ein Service öffnet seine PostgreSQL-Datenbank mit `pool, err := postgres.Open(ctx, os.Getenv("DATABASE_URL"))` und bekommt einen
-gewöhnlichen `*pgxpool.Pool`; der Auth-Service nutzt denselben Baustein.
+### Datenbank (`database`)
+Der Auth-Service und jeder andere Go-Service greifen nur über das ORM [GORM](https://gorm.io) auf ihre Datenbank zu. Welche läuft, sagt allein die
+Adresse.
 
-- **Eintrag je Aufruf** (Abfrage, Batch, `CopyFrom`, neue Verbindung) mit Dauer, im Trace des übergebenen Kontexts: also den
+```go
+db, err := database.Open(ctx, os.Getenv("DATABASE_URL")) // postgresql://… oder sqlite:<datei>
+defer database.Close(db)
+
+type NoteRepository struct{ database.Repository[Note, noteRow, string] }
+
+func NewNoteRepository(db *gorm.DB) NoteRepository {
+	return NoteRepository{database.NewRepository[Note, noteRow, string](db, toRow, toNote)}
+}
+```
+
+- **Repository:** Nur Dateien `repository.go` oder `*_repository.go` bauen Abfragen und kennen Tabellenklassen. Der eingebettete Basistyp bringt mit:
+  `ByKey`, `ByValues` (mehrere Treffer sind ein Fehler), `All`, `Save` (neu oder ersetzt die ganze Zeile), `Delete`; `One` und `List` für eigene
+  Abfragen. Heraus kommen Datenobjekte, nie Tabellenklassen. Nichts gefunden ist kein Fehler.
+- **Transaktion:** Sie beginnt im Ablauf (`db.WithContext(ctx).Transaction(func(tx *gorm.DB) error { … })`); die Repositories darin bekommen `tx`. Ein Event
+  gehört mit hinein: `outbox.Add(ctx, tx, event)`. Seine Tabelle legt `messaging.CreateOutboxTable(tx)` in einer Migration an.
+- **Migrationen** sind Go-Code (`database.Migration{ID, Up}`) in `migrations.go` oder einem Ordner `migrations`. `database.Migrate(ctx, db, sätze…)` wendet
+  jede einmal an, samt Eintrag in der Buchhaltung ihres Satzes in einer Transaktion. Eine angewendete ändert sich nie; kein `AutoMigrate` auf
+  vorhandenen Tabellen, es gleicht Spaltentypen an.
+- **Tests:** `databasetest.Empty(t, databasetest.URL(t))` ist eine leere Datenbank, ohne `TEST_DATABASE_URL` eine SQLite-Datei, sonst die Wegwerf-Datenbank
+  von dort. Was nur Postgres zeigen kann, beginnt mit `databasetest.OnlyPostgres(t, "<Grund>")`.
+- **Gate:** `go run github.com/ingogascher/go-service-kit/cmd/policy` lehnt SQL als Text, alles für nur eine Datenbank, den direkten Weg zum Treiber und
+  Abfragen außerhalb von Repositories ab, auch in Tests, und nennt Datei und Zeile. Einmalig im Repo: `go get -tool
+  github.com/ingogascher/go-service-kit/cmd/policy@vX.Y.Z`. Eine Ausnahme steht am Ende ihrer Zeile: `// policy: allow — <Grund>`.
+
+**Im Trace** (Postgres):
+
+- **Eintrag je Aufruf** (Abfrage, neue Verbindung) mit Dauer, im Trace des übergebenen Kontexts: also den
   Kontext der Anfrage bzw. des Handlers durchreichen. Ein Aufruf ohne Anfrage steht in einem eigenen Trace ohne Eltern.
 - **Attribute:** `db.system.name` (`postgresql`), `db.namespace`, `server.address`, `server.port`, `db.operation.name` (`SELECT`,
-  `INSERT`, `BATCH`, `COPY`, `CONNECT` …). Der Name des Eintrags ist Operation und Datenbank (`SELECT auth`).
+  `INSERT`, `CONNECT` …). Der Name des Eintrags ist Operation und Datenbank (`SELECT auth`).
 - **Gescheitert:** Der Eintrag ist als Fehler markiert, `error.type` nennt den SQLSTATE (dann auch
-  `db.response.status_code`) oder, ohne Antwort von Postgres, die Art des Fehlers. Ausnahme: Ein `CopyFrom`, dessen Zieltabelle
-  Postgres nicht kennt, erscheint nicht (pgx meldet sein Ende nicht).
+  `db.response.status_code`) oder, ohne Antwort von Postgres, die Art des Fehlers.
 - **Text der Abfrage** (`db.query.text`): mit Platzhaltern, Parameter bleiben `$1`, Texte und Zahlen darin werden `?`, Kommentare fallen weg. Bleibt danach ein
-  Anführungszeichen oder `$$` übrig, fehlt der Text. Batch und `CopyFrom` tragen keinen.
+  Anführungszeichen oder `$$` übrig, fehlt der Text.
 - **Keine Werte:** Parameter und Fehlermeldung (Postgres nennt darin Werte) stehen nicht im Eintrag.
 
 ### Events im Trace (`messaging`)
@@ -382,7 +409,7 @@ auth.Main(auth.Options{TestUsers: auth.TestUsers{
 ### Eigene Claims (`auth.Options.Claims`)
 - **Vorgabe:** keine; das Token enthält nur `sub`, `sid`, `name`, `role`, `iss`, `iat`, `exp` und, solange der Zwang gilt,
   `must_change_password` (*Startpasswort*).
-- `Names` nennt die Claims, `Values(ctx, db, userID)` liefert sie bei Login und bei jedem Erneuern neu; nur genannte
+- `Names` nennt die Claims, `Values(ctx, db, userID)` (`auth.DB` ist die Datenbank mit dem ORM) liefert sie bei Login und bei jedem Erneuern neu; nur genannte
   kommen ins Token. Ein Name eines festen Claims hält den Start an. Antworten des Auth-Service enthalten sie nie.
 - Kann `Values` nicht liefern: Login bzw. Erneuern antwortet 503; beim Login beginnt keine Sitzung und es zählt nicht
   als Fehlversuch, beim Erneuern bleibt die Sitzung, wie sie ist.
@@ -391,20 +418,30 @@ auth.Main(auth.Options{TestUsers: auth.TestUsers{
 ### Hook bei Benutzeränderung (`auth.Options.OnUserChange`)
 - **Vorgabe:** keiner.
 - Aufruf bei jeder Änderung, die ein Benutzer-Event auslöst (angelegt, Rolle, deaktiviert, reaktiviert; auch der erste
-  Admin und die Testpersonen, dort einmal je Art, wenn sich Rolle und Sperre zugleich ändern), mit Benutzer-ID, Art, Rolle und Status, in der Transaktion der Änderung (`auth.DB`). Abgelehnte Änderungen
+  Admin und die Testpersonen, dort einmal je Art, wenn sich Rolle und Sperre zugleich ändern), mit Benutzer-ID, Art, Rolle und Status, in der Transaktion der Änderung (`auth.DB`, mit dem ORM). Abgelehnte Änderungen
   rufen ihn nicht auf, ebenso wenig ein Aufruf ohne Änderung (Rolle ändern auf die Rolle, die der Benutzer schon hat,
   Deaktivieren eines Deaktivierten, Reaktivieren eines Aktiven: Antwort 200 mit dem Benutzer, ohne Event und Logzeile). Meldet er einen Fehler, findet die Änderung nicht statt: Antwort 500, kein Event; beim ersten
   Admin startet der Auth-Service nicht.
 
 ### Migrationen des Projekts (`auth.Options.Migrations`)
-- **Vorgabe:** keine. Der Befehl `migrate` wendet erst die Migrationen des Moduls an (Buchhaltung
-  `go_service_kit_migrations`), dann die des Projekts (Buchhaltung `schema_migrations`); die Nummern sind unabhängig.
-- Scheitert eine Migration, endet `migrate` mit Exit ≠ 0 und nennt sie; die folgenden laufen nicht.
-- Datenbanken von vor dem Modul (Auth-Service aus dem Template bis 0.8): die Versionen 1–3 wandern beim ersten Lauf in
-  die Buchhaltung des Moduls, eigene Migrationen des Projekts bleiben gebucht.
+- **Vorgabe:** keine. Der Befehl `migrate` wendet erst die Migrationen des Moduls an (Buchhaltung `kit_migrations`), dann die des
+  Projekts (Buchhaltung `project_migrations`); die Kennungen sind unabhängig. Sie liegen in `cmd/<service>/migrations`, dort findet sie die Übersicht:
+
+```go
+Migrations: []database.Migration{{ID: "0001_profile", Up: func(tx *gorm.DB) error {
+	return tx.Migrator().CreateTable(&profile0001{})
+}}}
+```
+
+- Scheitert eine Migration, bleibt von ihr nichts; `migrate` endet mit Exit ≠ 0 und nennt sie, die folgenden laufen nicht.
+- **Datenbank einer früheren Version:** Sie muss auf dem Stand von v0.14.0 bis v0.15.1 sein. Tabellen, Spalten und Typen bleiben, `users` bekommt die
+  Spalte `name_key`. Die alten Buchhaltungen `go_service_kit_migrations` und `schema_migrations` bleiben ungenutzt stehen.
+- **Übersicht:** Der Befehl `schema` schreibt das Datenmodell nach allen Migrationen als JSON, ohne Datenbank:
+  `go run ./cmd/auth-service schema > schema.json`, dann `overview generate service . -schema schema.json`.
 
 ## Entwicklung
 
 `make dev-up` startet Dev-Container, Test-Datenbank und Test-Broker; `make cs-fast` ist die schnelle Prüfung,
-`make quality` das Gate (`cs` → `audit` → `tests`). Alle Namen, die `make` anlegt, tragen die Kennung des Clones
+`make quality` das Gate (`cs` → `audit` → `tests`). `make test-unit` braucht keine Datenbank (SQLite); `make tests` lässt dieselben Tests auch auf
+Postgres laufen. Alle Namen, die `make` anlegt, tragen die Kennung des Clones
 (`make test-namen`), zwei Clones auf einem Host stören sich nicht. Die CI läuft bei einem Versions-Tag und von Hand.

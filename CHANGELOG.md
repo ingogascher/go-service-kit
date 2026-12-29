@@ -2,6 +2,32 @@
 
 Je Version: geänderte Migrationen, Wege und Events — oder dass sich nichts davon ändert.
 
+## v0.16.0
+
+Auth-Service und Events greifen nur noch über das ORM GORM auf die Datenbank zu, ohne SQL als Text. Schnelle Tests laufen auf SQLite, ohne
+Datenbank-Container.
+
+**Bruch** für jedes Projekt mit eigenen Erweiterungen des Auth-Service oder eigener Datenbank. Umstieg:
+
+1. **Erst auf v0.15.1**, dort einmal starten: Nur eine Datenbank auf dem Stand von v0.14.0 bis v0.15.1 wird übernommen. Vor dem Update ein Backup machen.
+2. **Hook** (`auth.Options.OnUserChange`) und **Angaben im Token** (`auth.Options.Claims`): `auth.DB` ist jetzt `*gorm.DB` statt einer
+   Schnittstelle mit SQL. Die Abfragen ziehen in ein Repository (`*_repository.go`).
+3. **Eigene Migrationen** (`auth.Options.Migrations`): `[]database.Migration` in Go statt SQL-Dateien, mit neuer Buchhaltung `project_migrations`. Sie laufen auf
+   einer vorhandenen Datenbank einmal von vorn: Die erste prüft darum mit `tx.Migrator().HasTable(…)`, ob die Tabelle schon da ist.
+4. **Datenbank öffnen:** `database.Open(ctx, url)` statt `postgres.Open`, es liefert `*gorm.DB`; schließen mit `database.Close(db)`.
+5. **Wartende Events:** `messaging.NewOutbox(db, …)` und `outbox.Add(ctx, tx, event)` nehmen `*gorm.DB`. Die Tabelle legt `messaging.CreateOutboxTable(tx)` an;
+   eine vorhandene bleibt, wie sie ist.
+6. **Testhilfe** (`auth/tests/support`): `App.DB` statt `App.Pool`; `ResetDatabase`, `Prepare`, `OnDatabase`, `SeedUsers` und `OpenSession` arbeiten mit
+   `*support.Database`. Ohne `TEST_DATABASE_URL` laufen die Tests auf SQLite.
+7. **Gate:** `go get -tool github.com/ingogascher/go-service-kit/cmd/policy@v0.16.0`, dann `go run github.com/ingogascher/go-service-kit/cmd/policy`. Es lehnt SQL als Text
+   und Abfragen außerhalb von Repositories ab.
+8. **Übersicht:** Das Datenmodell kommt aus `go run ./cmd/auth-service schema`; Datenbank und `tbls` braucht `make docs` dafür nicht mehr.
+
+- **Migrationen:** `0001_users_sessions_outbox` legt die Tabellen an oder ergänzt in vorhandenen die Spalte `users.name_key` (Name in Kleinbuchstaben, eindeutig). Neue
+  Buchhaltung `kit_migrations`; die alten Tabellen dafür bleiben ungenutzt.
+- **Entfallen:** die Übernahme von Datenbanken von vor v0.14.0 und die Paketfunktion `postgres.Open`.
+- **Wege und Events:** keine Änderung.
+
 ## v0.15.1
 
 Die Übersicht des Haupt-Repos (`overview … umbrella`) bricht nicht mehr ab, wenn die Labels eines Dienstes aus mehreren Compose-Dateien
