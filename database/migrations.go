@@ -31,7 +31,8 @@ type booking struct {
 }
 
 // Migrate applies the migrations of the sets, in their order, that are not booked yet, each in its own transaction with
-// its booking. The first that fails ends the run: nothing of it stays, and the error names its ID.
+// its booking and without a limit for its queries. The first that fails ends the run: nothing of it stays, and the error
+// names its ID.
 func Migrate(ctx context.Context, db *gorm.DB, sets ...MigrationSet) error {
 	for _, set := range sets {
 		if err := apply(db.WithContext(ctx), set); err != nil {
@@ -56,6 +57,9 @@ func apply(db *gorm.DB, set MigrationSet) error {
 			continue
 		}
 		err := db.Transaction(func(tx *gorm.DB) error {
+			if err := withoutLimit(tx); err != nil {
+				return err
+			}
 			if err := m.Up(tx); err != nil {
 				return err
 			}
@@ -66,4 +70,13 @@ func apply(db *gorm.DB, set MigrationSet) error {
 		}
 	}
 	return nil
+}
+
+// withoutLimit lifts the limit for the queries of the transaction tx (package postgres): a change of a large table may
+// take minutes. SQLite has no limit.
+func withoutLimit(tx *gorm.DB) error {
+	if tx.Name() != "postgres" {
+		return nil
+	}
+	return tx.Exec("SET LOCAL statement_timeout = 0").Error // policy: allow — das ORM kennt die Grenze nicht
 }

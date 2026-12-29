@@ -2,6 +2,17 @@
 
 Je Version: geänderte Migrationen, Wege und Events — oder dass sich nichts davon ändert.
 
+## v0.18.0
+
+Eine Datenbankabfrage bricht nach 3 Sekunden ab, auch wenn sie auf eine Sperre wartet, ebenso der Aufbau einer Verbindung. Der Wert ist fest. Der Auth-Service
+antwortet dann mit 503 wie bisher bei jedem Fehler der Datenbank. SQLite hat keine Grenze.
+
+Umstieg: Ein Projekt mit eigenen Abfragen, die länger dauern, teilt sie auf.
+
+- **Migrationen:** keine Änderung; für ihre Abfragen gilt die Grenze nicht.
+- **Wege:** keine Änderung.
+- **Events:** keine Änderung.
+
 ## v0.17.0
 
 Ein Admin kann ein Konto endgültig löschen. „Wer bin ich“ (`/auth/me`) prüft jetzt in der Datenbank, ob die Anmeldung noch gilt.

@@ -223,6 +223,8 @@ func NewNoteRepository(db *gorm.DB) NoteRepository {
   Abfragen. Heraus kommen Datenobjekte, nie Tabellenklassen. Nichts gefunden ist kein Fehler.
 - **Transaktion:** Sie beginnt im Ablauf (`db.WithContext(ctx).Transaction(func(tx *gorm.DB) error { … })`); die Repositories darin bekommen `tx`. Ein Event
   gehört mit hinein: `outbox.Add(ctx, tx, event)`. Seine Tabelle legt `messaging.CreateOutboxTable(tx)` in einer Migration an.
+- **Grenze:** Eine Abfrage bricht nach 3 Sekunden mit einem Fehler ab, auch beim Warten auf eine Sperre, ebenso der Aufbau einer Verbindung. Der Wert ist fest.
+  Der Service antwortet dann mit 503. Für die Abfragen einer Migration gilt die Grenze nicht; SQLite hat keine.
 - **Migrationen** sind Go-Code (`database.Migration{ID, Up}`) in `migrations.go` oder einem Ordner `migrations`. `database.Migrate(ctx, db, sätze…)` wendet
   jede einmal an, samt Eintrag in der Buchhaltung ihres Satzes in einer Transaktion. Eine angewendete ändert sich nie; kein `AutoMigrate` auf
   vorhandenen Tabellen, es gleicht Spaltentypen an.
