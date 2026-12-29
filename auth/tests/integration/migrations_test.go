@@ -6,12 +6,14 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
 	"github.com/ingogascher/go-service-kit/database"
 	"github.com/ingogascher/go-service-kit/database/databasetest"
+	"github.com/ingogascher/go-service-kit/messaging"
 
 	"github.com/ingogascher/go-service-kit/auth/internal/shared/migrations"
 )
@@ -27,6 +29,43 @@ func creates(id, table string, err error) database.Migration {
 	return database.Migration{ID: id, Up: func(tx *gorm.DB) error {
 		return errors.Join(tx.Table(table).Migrator().CreateTable(&note{}), err)
 	}}
+}
+
+// stockBeforeStartPasswords creates the tables of a module before v0.14: the users have no must_change_password.
+func stockBeforeStartPasswords(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	type user struct {
+		ID, Name, Role, PasswordHash string
+		Active                       bool
+		CreatedAt, UpdatedAt         time.Time
+	}
+	type session struct {
+		ID, UserID string
+		CreatedAt  time.Time
+		EndedAt    *time.Time
+	}
+	err := errors.Join(db.Table("users").Migrator().CreateTable(&user{}), db.Table("sessions").Migrator().CreateTable(&session{}),
+		messaging.CreateOutboxTable(db))
+	if err != nil {
+		t.Fatalf("given: stock: %v", err)
+	}
+}
+
+// columnsOf are the names of the columns of the table (none if it does not exist).
+func columnsOf(t *testing.T, db *gorm.DB, table string) []string {
+	t.Helper()
+	names := []string{}
+	if !db.Migrator().HasTable(table) {
+		return names
+	}
+	types, err := db.Migrator().ColumnTypes(table)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range types {
+		names = append(names, c.Name())
+	}
+	return names
 }
 
 // booked are the IDs in the bookkeeping, in their order (none if it does not exist).
@@ -60,35 +99,47 @@ func TestTC050_010_ModuleFirstBookedApart(t *testing.T) {
 		creates("0001_first", "first", nil), creates("0002_second", "second", failure), creates("0003_third", "third", nil)}}
 	cases := []struct {
 		name        string
+		stock       func(*testing.T, *gorm.DB) // nil: an empty database
 		kit         database.MigrationSet
 		own         []database.Migration
-		wantErr     string // "" success
+		wantErr     []string // what the error names; none: success
 		wantKit     []string
 		wantProject []string
 		there, gone []string // tables
 	}{
-		{"none of the project", kit, nil, "", idsOf(kit), nil, []string{"users", "sessions", "event_outbox"}, nil},
-		{"one of the project", kit, []database.Migration{creates("0001_note", "note", nil)}, "", idsOf(kit), []string{"0001_note"},
+		{"none of the project", nil, kit, nil, nil, idsOf(kit), nil, []string{"users", "sessions", "event_outbox"}, nil},
+		{"one of the project", nil, kit, []database.Migration{creates("0001_note", "note", nil)}, nil, idsOf(kit), []string{"0001_note"},
 			[]string{"users", "note"}, nil},
-		{"the second of three of the module fails", threeOfKit, []database.Migration{creates("0001_note", "note", nil)}, "0002_second",
+		{"the second of three of the module fails", nil, threeOfKit, []database.Migration{creates("0001_note", "note", nil)}, []string{"0002_second"},
 			[]string{"0001_first"}, nil, []string{"first"}, []string{"second", "third", "note"}},
-		{"the one of the project fails", kit, []database.Migration{creates("0001_note", "note", failure)}, "0001_note",
+		{"the one of the project fails", nil, kit, []database.Migration{creates("0001_note", "note", failure)}, []string{"0001_note"},
 			idsOf(kit), nil, []string{"users"}, []string{"note"}},
+		{"a stock without the column of the start password", stockBeforeStartPasswords, kit, []database.Migration{creates("0001_note", "note", nil)},
+			[]string{idsOf(kit)[0], "v0.15.1"}, nil, nil, []string{"users", "sessions", "event_outbox"}, []string{"note"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			// given: an empty database, the migrations of module and project of the case
+			// given: an empty database or the stock of the case, the migrations of module and project of the case
 			db := databasetest.Empty(t, databasetest.URL(t))
+			if tc.stock != nil {
+				tc.stock(t, db)
+			}
+			columns := columnsOf(t, db, "users")
 
 			// when: the migrations run
 			err := database.Migrate(context.Background(), db, tc.kit, migrations.Project(tc.own))
 
 			// then
-			if tc.wantErr == "" && err != nil {
+			if len(tc.wantErr) == 0 && err != nil {
 				t.Fatalf("migrations failed: %v", err)
 			}
-			if tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)) {
-				t.Fatalf("error %v, want one naming %s", err, tc.wantErr)
+			for _, want := range tc.wantErr {
+				if err == nil || !strings.Contains(err.Error(), want) {
+					t.Fatalf("error %v, want one naming %s", err, want)
+				}
+			}
+			if got := columnsOf(t, db, "users"); tc.stock != nil && !slices.Equal(got, columns) {
+				t.Errorf("columns of users %v, want %v", got, columns)
 			}
 			if got := booked(t, db, migrations.KitTable); !slices.Equal(got, tc.wantKit) {
 				t.Errorf("booked for the module %v, want %v", got, tc.wantKit)
