@@ -16,7 +16,8 @@ Umstieg:
 
 - **Migrationen:** keine Änderung.
 - **Wege:** neu `DELETE /auth/users/{id}` (nur Admin): 204, sonst 401, 403, 404, 409 `last_admin` oder 503. `GET /auth/me` antwortet mit 401, sobald das Konto gelöscht oder gesperrt,
-  das Passwort zurückgesetzt oder die Sitzung beendet ist, und mit 503 ohne Datenbank.
+  das Passwort zurückgesetzt oder die Sitzung beendet ist, und mit 503 ohne Datenbank. Name, Rolle und
+  `must_change_password` in der Antwort stammen weiter aus dem Token, bis es erneuert ist.
 - **Events:** neu `auth.user_deleted.v1` (`user_id`, `occurred_at`). Noch nicht gesendete `auth.user_changed.v1` über die gelöschte Person entfallen.
 - **Outbox:** neu `messaging.Outbox.Forget` nimmt eine gelöschte Person aus den wartenden Events.
 - **Datenbank:** `ByValues` des Basistyps der Repositories ist ohne Feldwerte ein Fehler; bisher fragte es ohne Bedingung ab.
