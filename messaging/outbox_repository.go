@@ -15,24 +15,18 @@ import (
 // RabbitMQ (transactional outbox). Every service that publishes such events has CreateOutboxTable in its migrations.
 const OutboxTable = "event_outbox"
 
-// outboxRow is the table class of the waiting events. Trace holds the trace context and, under names of their own, the
-// user of the event, as JSON.
+// outboxRow is the table class of the waiting events; Trace also carries the user of the event.
 type outboxRow struct {
-	Position   int64     `gorm:"primaryKey;autoIncrement"`
-	ID         string    `gorm:"not null;uniqueIndex:event_outbox_id_unique"`
-	Name       string    `gorm:"not null"`
-	OccurredAt time.Time `gorm:"not null"`
-	Body       string    `gorm:"not null"`
-	Trace      string    `gorm:"not null"`
+	Position   int64 `gorm:"primaryKey;autoIncrement"`
+	ID         string
+	Name       string
+	OccurredAt time.Time
+	Body       string
+	Trace      string
 }
 
 // TableName names the table.
 func (outboxRow) TableName() string { return OutboxTable }
-
-// CreateOutboxTable creates the table of the waiting events, for a migration of the service.
-func CreateOutboxTable(tx *gorm.DB) error {
-	return tx.Migrator().CreateTable(&outboxRow{})
-}
 
 // storedEvent is a waiting event with its place in the order.
 type storedEvent struct {
