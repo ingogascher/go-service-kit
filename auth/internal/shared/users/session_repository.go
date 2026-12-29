@@ -21,7 +21,7 @@ type Session struct {
 type sessionRow struct {
 	ID        string `gorm:"primaryKey"`
 	UserID    string
-	CreatedAt time.Time `gorm:"autoCreateTime:false"`
+	CreatedAt time.Time
 	EndedAt   *time.Time
 }
 

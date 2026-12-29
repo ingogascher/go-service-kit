@@ -24,7 +24,7 @@ type User struct {
 	CreatedAt, UpdatedAt time.Time
 }
 
-// userRow is the table class of the users. The repository sets both times itself: saving replaces the whole row.
+// userRow is the table class of the users.
 type userRow struct {
 	ID                 string `gorm:"primaryKey"`
 	Name               string
@@ -33,8 +33,8 @@ type userRow struct {
 	Active             bool
 	PasswordHash       string
 	MustChangePassword bool
-	CreatedAt          time.Time `gorm:"autoCreateTime:false"`
-	UpdatedAt          time.Time `gorm:"autoUpdateTime:false"`
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
 }
 
 // TableName names the table.

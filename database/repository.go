@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 	"fmt"
+	"reflect"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -37,10 +38,33 @@ func (r Repository[Entity, Row, Key]) All(ctx context.Context) ([]Entity, error)
 	return r.List(r.db.WithContext(ctx).Order(clause.OrderByColumn{Column: clause.PrimaryColumn}))
 }
 
-// Save stores the entity: a new one, or in place of the one with its key.
+// Save stores the entity: a new one, or in place of the one with its key, every column of it. A key the database assigns
+// is left to it while it is zero.
 func (r Repository[Entity, Row, Key]) Save(ctx context.Context, entity Entity) error {
 	row := r.toRow(entity)
-	return r.db.WithContext(ctx).Clauses(clause.OnConflict{UpdateAll: true}).Create(&row).Error
+	stmt := &gorm.Statement{DB: r.db}
+	if err := stmt.Parse(&row); err != nil {
+		return err
+	}
+	// The values go in by name: saving the row itself, the ORM keeps or sets times and defaults on its own.
+	values := map[string]any{}
+	var key []clause.Column
+	var others []string
+	for _, column := range stmt.Schema.DBNames {
+		field := stmt.Schema.FieldsByDBName[column]
+		value, zero := field.ValueOf(ctx, reflect.ValueOf(&row).Elem())
+		if !field.PrimaryKey {
+			others = append(others, column)
+		} else {
+			key = append(key, clause.Column{Name: column})
+			if zero && field.AutoIncrement {
+				continue
+			}
+		}
+		values[column] = value
+	}
+	replace := clause.OnConflict{Columns: key, DoUpdates: clause.AssignmentColumns(others), DoNothing: len(others) == 0}
+	return r.db.WithContext(ctx).Model(new(Row)).Clauses(replace).Create(values).Error
 }
 
 // Delete removes the entity with the key and tells whether there was one.
