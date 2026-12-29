@@ -31,6 +31,11 @@ test_run() {
     return "$status"
 }
 
+# ohne TEST_DATABASE_URL liefen die Tests still auf SQLite statt auf Postgres
+postgres_noetig() {
+    [ -n "${TEST_DATABASE_URL:-}" ] || { echo "$step: TEST_DATABASE_URL fehlt — die volle Prüfung braucht Postgres" >&2; exit 1; }
+}
+
 MINDESTALTER=$((7 * 24 * 3600))
 
 # neuere_stabile <aktuell> <version …> — die stabilen Versionen über <aktuell>, die neueste zuerst.
@@ -112,12 +117,14 @@ case $step in
         test_run sqlite -p 1 ./auth/tests/... || status=1
         exit "$status" ;;
     test-integration)
+        postgres_noetig
         # shellcheck disable=SC2086  # Paketliste
         test_run integration -p 1 -tags integration $INTEGRATION || exit 1
         unset TEST_DATABASE_URL
         # shellcheck disable=SC2086  # Paketliste
         test_run broker -p 1 -tags integration $BROKER ;;
     test-contract)
+        postgres_noetig
         # shellcheck disable=SC2086  # Paketliste
         test_run contract -p 1 $CONTRACT ;;
     coverage)
