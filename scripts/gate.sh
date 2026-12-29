@@ -25,10 +25,12 @@ test_run() {
     lauf=$1
     shift
     rm -rf "${COVER:?}/$lauf" && mkdir -p "$COVER/$lauf"
-    status=0
-    go test -count=1 -cover -coverpkg=./... "$@" -args -test.gocoverdir="$COVER/$lauf" || status=1
-    if [ "$status" -eq 0 ]; then rm -f "$COVER/$lauf.rot"; else : > "$COVER/$lauf.rot"; fi
-    return "$status"
+    if go test -count=1 -cover -coverpkg=./... "$@" -args -test.gocoverdir="$COVER/$lauf"; then
+        rm -f "$COVER/$lauf.rot"
+    else
+        : > "$COVER/$lauf.rot"
+        return 1
+    fi
 }
 
 # ohne TEST_DATABASE_URL liefen die Tests still auf SQLite statt auf Postgres
