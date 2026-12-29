@@ -12,8 +12,11 @@ COVERAGE_MIN=${COVERAGE_MIN:-70}
 ROOT=$(pwd)
 COVER="$ROOT/.cover"
 
-# Pakete, deren Tests Datenbank bzw. Broker brauchen (test-integration, test-contract); alle anderen sind Unit-Tests.
-INTEGRATION="./auth/tests/integration/... ./messaging/integration/... ./live/integration/..."
+# Tests mit einer Datenbank laufen auf SQLite, wenn TEST_DATABASE_URL fehlt (Paket database/databasetest), sonst auf
+# Postgres: test-unit ohne, test-integration und test-contract mit. Die Tests, die Datenbank und Broker brauchen
+# (Build-Tag integration), laufen in test-integration auf beiden.
+BROKER="./auth/tests/integration/... ./messaging/integration/..."
+INTEGRATION="$BROKER ./live/integration/... ./database/..."
 CONTRACT="./auth/tests/contract/..."
 
 # test_run <lauf> <go-test-argumente…> — ein Testlauf mit Abdeckung nach .cover/<lauf>/; ein roter hinterlässt
@@ -101,11 +104,15 @@ case $step in
         [ "${GATE_CI:-}" = 1 ] && { echo "Warnung: veraltet (CI)" >&2; exit 0; }
         exit 1 ;;
     test-unit)
+        unset TEST_DATABASE_URL
         # shellcheck disable=SC2046  # Paketliste
-        test_run unit $(go list ./... | grep -v -e /auth/tests/integration -e /auth/tests/contract -e /messaging/integration -e /live/integration) ;;
+        test_run unit $(go list ./... | grep -v -e /messaging/integration -e /live/integration) ;;
     test-integration)
         # shellcheck disable=SC2086  # Paketliste
-        test_run integration -p 1 -tags integration $INTEGRATION ;;
+        test_run integration -p 1 -tags integration $INTEGRATION || exit 1
+        unset TEST_DATABASE_URL
+        # shellcheck disable=SC2086  # Paketliste
+        test_run broker -p 1 -tags integration $BROKER ;;
     test-contract)
         # shellcheck disable=SC2086  # Paketliste
         test_run contract -p 1 $CONTRACT ;;
@@ -116,7 +123,7 @@ case $step in
             exit 1
         done
         dirs=""
-        for l in unit integration contract; do
+        for l in unit integration broker contract; do
             [ -d "$COVER/$l" ] && [ -n "$(ls -A "$COVER/$l")" ] && dirs="$dirs${dirs:+,}$COVER/$l"
         done
         [ -n "$dirs" ] || { echo "coverage: keine Abdeckungsdaten — erst die Tests" >&2; exit 1; }

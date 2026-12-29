@@ -2,7 +2,7 @@
 #
 #   quality    = cs → audit → tests   (billig vor teuer; make bricht beim ersten Fehler ab)
 #   quality-ci = dasselbe Gate, wie es die CI fährt: veraltete Abhängigkeiten warnen nur
-#   cs-fast    = Formatierung, eigene Regeln, Systempakete und Benutzer — ohne Kompilieren, die schnelle Prüfung
+#   cs-fast    = Formatierung, eigene Regeln, Systempakete und Benutzer — ohne Linter, die schnelle Prüfung
 #
 # Alles läuft im Dev-Container (`dev-up`, docker-compose.dev.yml), nie mit der lokalen Toolchain. Die Integrationstests
 # laufen gegen die Wegwerf-Datenbank und den Wegwerf-Broker daneben.
@@ -51,7 +51,7 @@ quality: cs audit tests ## Komplettes Gate — vor jedem Push und jedem Tag
 quality-ci: export GATE_CI := 1
 quality-ci: cs audit tests ## Dasselbe Gate, wie es die CI fährt (outdated nur Warnung)
 
-cs-fast: dev-ensure test-namen ## Ohne Kompilieren: Formatierung, eigene Regeln, Systempakete, Benutzer der Container, Namen je Clone
+cs-fast: dev-ensure test-namen ## Ohne Linter: Formatierung, eigene Regeln, Systempakete, Benutzer der Container, Namen je Clone
 	@$(GATE) fmt-check
 	@$(GATE) policy
 	@$(GATE) systempakete
@@ -76,7 +76,7 @@ dead-code: dev-ensure ## Ungenutzter Code (unused)
 duplication: dev-ensure ## Copy-Paste-Erkennung (dupl)
 	@$(GATE) duplication
 
-policy: dev-ensure ## Eigene Regeln (scripts/policy.sh): keine Werte eines Projekts im Modul
+policy: dev-ensure ## Eigene Regeln (scripts/policy.sh): keine Werte eines Projekts im Modul, Datenbank nur über das ORM in Repositories
 	@$(GATE) policy
 
 systempakete: dev-ensure ## Dockerfiles und Compose: Systempakete aktuell, Debian = trixie, kein root
@@ -100,13 +100,13 @@ tests: test-namen test-unit test-integration test-contract coverage ## Alle Test
 test-namen: ## Namen je Clone (tests/clone-namen.sh, auf dem Host, ohne Container)
 	@bash tests/clone-namen.sh
 
-test-unit: dev-ensure ## Ohne Datenbank und Broker
+test-unit: dev-ensure ## Schnell, ohne Datenbank-Container und Broker: Tests mit Datenbank auf SQLite
 	@$(GATE) test-unit
 
-test-integration: dev-ensure ## Gegen Wegwerf-Datenbank und Wegwerf-Broker: Auth-Service, Migrationen, Outbox, Messaging
+test-integration: dev-ensure ## Gegen Postgres und Wegwerf-Broker: Datenbank, Auth-Service, Migrationen, Outbox, Messaging
 	@$(GATE) test-integration
 
-test-contract: dev-ensure ## Events gegen das eingebettete Schema, Antworten des Auth-Service
+test-contract: dev-ensure ## Events gegen das eingebettete Schema, Antworten des Auth-Service (Postgres)
 	@$(GATE) test-contract
 
 coverage: dev-ensure ## Abdeckungs-Untergrenze aus den Läufen oben (kein zweiter Testlauf)
