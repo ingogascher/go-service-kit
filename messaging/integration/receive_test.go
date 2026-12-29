@@ -374,7 +374,7 @@ func TestTC008_013_UnreadableGoesToTheDeadLetterQueue(t *testing.T) {
 		processed bool
 	}{
 		{"content is no JSON", `konto_id=inhalt-geheim-4711`, false},
-		{"a required field of the wrong type", `{"konto_id": 4711}`, false},
+		{"a required field of the wrong type", `{"konto_id": 471147114711}`, false},
 		{"the example with a field the schema does not know", `{"konto_id": "k-1", "neu": "inhalt-geheim-4711"}`, true},
 	}
 	for _, tc := range cases {
@@ -427,7 +427,8 @@ func TestTC008_013_UnreadableGoesToTheDeadLetterQueue(t *testing.T) {
 			if logs.Count(messagingtest.Naming(id, event)) == 0 {
 				t.Errorf("no log line names the event and its ID:\n%s", logs.String())
 			}
-			if strings.Contains(logs.String(), "inhalt-geheim-4711") || strings.Contains(logs.String(), "4711") {
+			// the number is long: a random trace or span ID can hold a short one by chance
+			if strings.Contains(logs.String(), "inhalt-geheim") || strings.Contains(logs.String(), "471147114711") {
 				t.Errorf("a log line holds the content:\n%s", logs.String())
 			}
 		})
