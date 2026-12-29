@@ -16,7 +16,7 @@ COVER="$ROOT/.cover"
 # Postgres: test-unit ohne, test-integration und test-contract mit. Die Tests, die Datenbank und Broker brauchen
 # (Build-Tag integration), laufen in test-integration auf beiden.
 BROKER="./auth/tests/integration/... ./messaging/integration/..."
-INTEGRATION="$BROKER ./live/integration/... ./database/..."
+INTEGRATION="$BROKER ./live/integration/... ./database/... ./messaging"
 CONTRACT="./auth/tests/contract/..."
 
 # test_run <lauf> <go-test-argumente…> — ein Testlauf mit Abdeckung nach .cover/<lauf>/; ein roter hinterlässt

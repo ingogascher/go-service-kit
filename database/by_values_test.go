@@ -6,8 +6,8 @@ import (
 	"github.com/ingogascher/go-service-kit/database/databasetest"
 )
 
-// 050 TC-004, added by 014 — without values ByValues is an error, also when there is only one entity it could find.
-func TestTC050_004_ByValuesWithoutValues(t *testing.T) {
+// Without values ByValues is an error, also when there is only one entity it could find (014 E-10).
+func TestByValuesWithoutValues(t *testing.T) {
 	// given: a repository with one book
 	db := databasetest.Empty(t, databasetest.URL(t))
 	if err := db.Migrator().CreateTable(&bookRow{}); err != nil {
