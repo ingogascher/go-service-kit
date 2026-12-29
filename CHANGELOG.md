@@ -15,6 +15,7 @@ Datenbank-Container.
 3. **Eigene Migrationen** (`auth.Options.Migrations`): `[]database.Migration` in Go statt SQL-Dateien, mit neuer Buchhaltung `project_migrations`. Sie laufen auf
    einer vorhandenen Datenbank einmal von vorn: Die erste prüft darum mit `tx.Migrator().HasTable(…)`, ob die Tabelle schon da ist.
 4. **Datenbank öffnen:** `database.Open(ctx, url)` statt `postgres.Open`, es liefert `*gorm.DB`; schließen mit `database.Close(db)`.
+   Angaben wie `pool_max_conns` und andere mit `pool_` in `DATABASE_URL` gehen nicht mehr, der Start scheitert daran; die Obergrenze setzt das Kit (10 Verbindungen).
 5. **Wartende Events:** `messaging.NewOutbox(db, …)` und `outbox.Add(ctx, tx, event)` nehmen `*gorm.DB`. Die Tabelle legt `messaging.CreateOutboxTable(tx)` an;
    eine vorhandene bleibt, wie sie ist.
 6. **Testhilfe** (`auth/tests/support`): `App.DB` statt `App.Pool`; `ResetDatabase`, `Prepare`, `OnDatabase`, `SeedUsers` und `OpenSession` arbeiten mit

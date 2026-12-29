@@ -41,7 +41,9 @@ func Open(ctx context.Context, url string) (*gorm.DB, error) {
 	err = conn.PingContext(ctx)
 	var db *gorm.DB
 	if err == nil {
+		// QueryFields names the columns instead of *: PostgreSQL refuses a prepared SELECT * once after a new column.
 		db, err = gorm.Open(dialector, &gorm.Config{
+			QueryFields:          true,
 			DisableAutomaticPing: true, Logger: logger.Discard, SkipDefaultTransaction: true, TranslateError: true,
 		})
 	}
