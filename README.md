@@ -225,6 +225,7 @@ func NewNoteRepository(db *gorm.DB) NoteRepository {
   gehört mit hinein: `outbox.Add(ctx, tx, event)`. Seine Tabelle legt `messaging.CreateOutboxTable(tx)` in einer Migration an.
 - **Grenze:** Eine Abfrage bricht nach 3 Sekunden mit einem Fehler ab, auch beim Warten auf eine Sperre, ebenso der Aufbau einer Verbindung. Der Wert ist fest.
   Der Auth-Service antwortet dann mit 503 (Fehler im Hook: 500); ein eigener Service beantwortet den Fehler selbst, am besten ebenso. Für die Abfragen einer Migration gilt die Grenze nicht; SQLite hat keine.
+  Postgres setzt sie selbst durch: Verstummt der Server mitten in einer Abfrage oder sind alle zehn Verbindungen belegt, kann es länger dauern.
 - **Migrationen** sind Go-Code (`database.Migration{ID, Up}`) in `migrations.go` oder einem Ordner `migrations`. `database.Migrate(ctx, db, sätze…)` wendet
   jede einmal an, samt Eintrag in der Buchhaltung ihres Satzes in einer Transaktion. Eine angewendete ändert sich nie; kein `AutoMigrate` auf
   vorhandenen Tabellen, es gleicht Spaltentypen an.
@@ -373,7 +374,7 @@ Ein Admin löscht ein Konto sofort und endgültig, samt Sitzungen; der Name ist 
   hält, löscht sie dann. Ist RabbitMQ nicht erreichbar, folgt die Meldung später.
 - **Wartende Events:** `auth.user_changed.v1` über die Person, die noch nicht gesendet sind, entfallen. Hat sie als Admin andere wartende Events ausgelöst, gehen
   diese ohne ihren Benutzer hinaus. Wird gerade eines gesendet, wartet das Löschen darauf, höchstens 3 Sekunden: Danach
-  antwortet es mit 503, und das Konto bleibt. Gesendet wird nach der Meldung keine Änderung mehr.
+  antwortet es mit 503, und das Konto bleibt; solange RabbitMQ hängt, kann sich das wiederholen. Gesendet wird nach der Meldung keine Änderung mehr.
 - **Empfänger:** Jedes Event hat dort seine eigene Queue. Eine Änderung, die nach einem Fehler wiederholt wird, kann darum nach der Meldung ankommen.
   Wer aus `auth.user_changed.v1` Daten anlegt, merkt sich die IDs gelöschter Personen und übergeht spätere Änderungen zu ihnen.
 - **Kein Hook:** `auth.Options.OnUserChange` wird beim Löschen nicht aufgerufen. Eigene Tabellen eines Projekts mit Daten zum Konto brauchen einen

@@ -85,7 +85,8 @@ func (o *Outbox) Run(ctx context.Context) {
 }
 
 // sendStored sends the stored events, oldest first, and deletes each after its confirmation; it stops at the first
-// that fails (Publish logs it), so the order holds. The events are locked: a second instance waits.
+// that fails (Publish logs it), so the order holds. The events are locked: a second instance waits, at most until the
+// limit of a query, and tries again in its next round.
 func (o *Outbox) sendStored(ctx context.Context) error {
 	return o.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		waiting := outboxRepository{db: tx}

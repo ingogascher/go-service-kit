@@ -7,7 +7,11 @@ Je Version: geänderte Migrationen, Wege und Events — oder dass sich nichts da
 Eine Datenbankabfrage bricht nach 3 Sekunden ab, auch wenn sie auf eine Sperre wartet, ebenso der Aufbau einer Verbindung. Der Wert ist fest. Der Auth-Service
 antwortet dann wie bisher bei jedem Fehler der Datenbank mit 503, bei einem Fehler im Hook des Projekts mit 500. SQLite hat keine Grenze.
 
-Umstieg: Ein Projekt mit eigenen Abfragen, die länger dauern, teilt sie auf.
+Umstieg:
+
+1. Eigene Abfragen, die länger dauern, aufteilen.
+2. Eigene Tabellen mit Fremdschlüssel auf `users` brauchen darauf einen Index: Das Löschen eines Kontos räumt sie in derselben Abfrage mit auf.
+3. Nur mit PgBouncer davor: `statement_timeout` dort unter `ignore_startup_parameters` eintragen, sonst lehnt er die Verbindung ab. Die Grenze gilt dann nicht.
 
 - **Migrationen:** keine Änderung; für ihre Abfragen gilt die Grenze nicht.
 - **Wege:** keine Änderung.
