@@ -193,7 +193,7 @@ func routes(cfg config, opts Options, store *users.Store, hasher passwords.Hashe
 		{Pattern: "POST /auth/users/{id}/password", Roles: admin, Handler: http.HandlerFunc(manage.ResetPassword)},
 	}
 	mux := jsonhttp.NewServeMux()
-	if err := tokencheck.Register(mux, verifier, signedin.Check{Users: store, Logger: logger}.Routes(table, "GET /auth/me")); err != nil {
+	if err := tokencheck.Register(mux, verifier, signedin.Check{Users: store, Logger: logger}.Routes(table)); err != nil {
 		return nil, nil, err
 	}
 	return observability.Middleware(logger, mux), table, nil

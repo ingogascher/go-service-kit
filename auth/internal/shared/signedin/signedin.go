@@ -21,12 +21,11 @@ type Check struct {
 	Logger *slog.Logger
 }
 
-// Routes are the routes with the check in front of every handler that is neither public nor on the pattern tokenOnly,
-// which answers from the token alone.
-func (c Check) Routes(table []tokencheck.Route, tokenOnly string) []tokencheck.Route {
+// Routes are the routes with the check in front of every handler that is not public.
+func (c Check) Routes(table []tokencheck.Route) []tokencheck.Route {
 	checked := slices.Clone(table)
 	for i, route := range checked {
-		if !route.Public && route.Pattern != tokenOnly {
+		if !route.Public {
 			checked[i].Handler = c.before(route.Handler, route.Roles)
 		}
 	}
