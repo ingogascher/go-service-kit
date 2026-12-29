@@ -186,6 +186,7 @@ func routes(cfg config, opts Options, store *users.Store, hasher passwords.Hashe
 		{Pattern: "POST /auth/password", Roles: set, Handler: changePassword},
 		{Pattern: "GET /auth/users", Roles: admin, Handler: http.HandlerFunc(manage.List)},
 		{Pattern: "POST /auth/users", Roles: admin, Handler: http.HandlerFunc(manage.Create)},
+		{Pattern: "DELETE /auth/users/{id}", Roles: admin, Handler: http.HandlerFunc(manage.Delete)},
 		{Pattern: "POST /auth/users/{id}/role", Roles: admin, Handler: http.HandlerFunc(manage.ChangeRole)},
 		{Pattern: "POST /auth/users/{id}/deactivate", Roles: admin, Handler: http.HandlerFunc(manage.Deactivate)},
 		{Pattern: "POST /auth/users/{id}/reactivate", Roles: admin, Handler: http.HandlerFunc(manage.Reactivate)},

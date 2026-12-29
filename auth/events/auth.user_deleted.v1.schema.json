@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "auth.user_deleted.v1.schema.json",
+  "title": "auth.user_deleted.v1",
+  "description": "Ein Konto ist endgültig gelöscht. Wer Daten zu dieser Person hält, löscht sie; behalten darf er nur die ID, um spätere Anfragen mit einem noch gültigen Token abzulehnen. Absender: auth-service (event-registry.yaml).",
+  "type": "object",
+  "required": ["user_id", "occurred_at"],
+  "additionalProperties": false,
+  "properties": {
+    "user_id": { "type": "string", "format": "uuid", "description": "ID der gelöschten Person" },
+    "occurred_at": { "type": "string", "format": "date-time", "description": "Zeitpunkt der Löschung (UTC)" }
+  }
+}

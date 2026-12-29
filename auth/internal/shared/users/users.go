@@ -233,6 +233,9 @@ func (s *Store) SetActive(ctx context.Context, id string, active bool) (User, bo
 	})
 }
 
+// Delete removes the user for good.
+func (s *Store) Delete(context.Context, string) error { return errors.New("not implemented") }
+
 // ChangePassword stores the hash of the password the user chose and ends every session of the user except keep.
 // ErrPasswordChanged if the stored hash is no longer verified, the one the current password was checked against:
 // a reset by an admin meanwhile wins.

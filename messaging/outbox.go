@@ -2,6 +2,7 @@ package messaging
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -33,6 +34,11 @@ func (o *Outbox) Add(ctx context.Context, tx *gorm.DB, e Event) error {
 		return fmt.Errorf("messaging: storing %s %s: %w", e.Name, e.ID, err)
 	}
 	return nil
+}
+
+// Forget removes what the waiting events hold about the user.
+func (o *Outbox) Forget(context.Context, *gorm.DB, string, func(Event) bool) error {
+	return errors.New("not implemented")
 }
 
 // Wake asks Run to send at once (after a commit) instead of at its next interval.

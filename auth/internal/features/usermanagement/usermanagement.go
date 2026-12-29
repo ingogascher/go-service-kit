@@ -131,6 +131,11 @@ func (h *Handlers) Reactivate(w http.ResponseWriter, r *http.Request) {
 	h.answerChange(w, r, EventReactivated, u, changed, err)
 }
 
+// Delete answers DELETE /auth/users/{id}.
+func (h *Handlers) Delete(w http.ResponseWriter, r *http.Request) {
+	jsonhttp.Error(w, http.StatusNotImplemented, h.Users.Delete(r.Context(), r.PathValue("id")).Error())
+}
+
 // ResetPassword answers POST /auth/users/{id}/password.
 func (h *Handlers) ResetPassword(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
