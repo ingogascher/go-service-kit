@@ -46,15 +46,15 @@ var generalTypes = map[string]string{
 
 // foreignKey is a foreign key as SQLite describes it.
 type foreignKey struct {
-	Parent string `gorm:"column:table"`
-	Column string `gorm:"column:from"`
+	Table string // the parent table
+	From  string // the column
 }
 
 // ReadSchema reads the data model of a SQLite database, such as a temporary one after all migrations of a service.
 func ReadSchema(ctx context.Context, db *gorm.DB) (Schema, error) {
 	db = db.WithContext(ctx)
 	var schema Schema
-	names, err := db.Migrator().GetTables()
+	names, err := db.Migrator().GetTables() // policy: allow — liest das Schema für die Übersicht, keine Daten
 	if err != nil {
 		return schema, err
 	}
@@ -71,9 +71,9 @@ func ReadSchema(ctx context.Context, db *gorm.DB) (Schema, error) {
 			return schema, err
 		}
 		for _, key := range keys {
-			columns := []string{key.Column}
+			columns := []string{key.From}
 			table.Constraints = append(table.Constraints, SchemaConstraint{Type: "FOREIGN KEY", Columns: columns})
-			schema.Relations = append(schema.Relations, SchemaRelation{Table: name, Columns: columns, ParentTable: key.Parent})
+			schema.Relations = append(schema.Relations, SchemaRelation{Table: name, Columns: columns, ParentTable: key.Table})
 		}
 		schema.Tables = append(schema.Tables, table)
 	}
@@ -83,7 +83,7 @@ func ReadSchema(ctx context.Context, db *gorm.DB) (Schema, error) {
 // readTable reads the columns, the primary key and the unique indexes of the table.
 func readTable(db *gorm.DB, name string) (SchemaTable, error) {
 	table := SchemaTable{Name: name}
-	columns, err := db.Migrator().ColumnTypes(name)
+	columns, err := db.Migrator().ColumnTypes(name) // policy: allow — liest das Schema für die Übersicht, keine Daten
 	if err != nil {
 		return table, err
 	}
@@ -97,7 +97,7 @@ func readTable(db *gorm.DB, name string) (SchemaTable, error) {
 			table.Constraints = append(table.Constraints, SchemaConstraint{Type: "PRIMARY KEY", Columns: []string{c.Name()}})
 		}
 	}
-	indexes, err := db.Migrator().GetIndexes(name)
+	indexes, err := db.Migrator().GetIndexes(name) // policy: allow — liest das Schema für die Übersicht, keine Daten
 	if err != nil {
 		return table, err
 	}

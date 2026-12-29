@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/ingogascher/go-service-kit/database"
 	"github.com/ingogascher/go-service-kit/messaging"
 	"github.com/ingogascher/go-service-kit/overview/mermaid"
 )
@@ -95,34 +96,14 @@ func (m migrations) tables(fsys fs.FS) []string {
 	return sortedKeys(seen)
 }
 
-// tblsSchema is the part of the tbls JSON schema the data model reads.
-type tblsSchema struct {
-	Tables []struct {
-		Name    string `json:"name"`
-		Columns []struct {
-			Name string `json:"name"`
-			Type string `json:"type"`
-		} `json:"columns"`
-		Constraints []struct {
-			Type    string   `json:"type"`
-			Columns []string `json:"columns"`
-		} `json:"constraints"`
-	} `json:"tables"`
-	Relations []struct {
-		Table       string   `json:"table"`
-		Columns     []string `json:"columns"`
-		ParentTable string   `json:"parent_table"`
-	} `json:"relations"`
-}
-
-// erDiagram reads the tbls schema of the database after all migrations as an ER diagram, without the migration
-// bookkeeping.
+// erDiagram reads the schema of the database after all migrations (database.Schema, or the JSON of tbls, which has the
+// same fields) as an ER diagram, without the migration bookkeeping.
 func erDiagram(schemaFile string) (mermaid.ERDiagram, error) {
 	raw, err := os.ReadFile(schemaFile) //nolint:gosec // G304: the schema file named by the caller (make docs)
 	if err != nil {
 		return mermaid.ERDiagram{}, fmt.Errorf("datenmodell: Schema der Datenbank: %w", err)
 	}
-	var s tblsSchema
+	var s database.Schema
 	if err := json.Unmarshal(raw, &s); err != nil {
 		return mermaid.ERDiagram{}, fmt.Errorf("datenmodell: Schema der Datenbank: %w", err)
 	}
