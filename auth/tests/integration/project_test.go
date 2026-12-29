@@ -400,12 +400,11 @@ func TestTC012_028_HookFailsOrChangeFailsAfterIt(t *testing.T) {
 	})
 	t.Run("hook reports a unique violation of its own table", hookReportsUniqueViolation)
 	t.Run("change fails after the hook", func(t *testing.T) {
-		// given: the hook of the test project succeeds; a rule that only takes hold at the end of the transaction
-		// refuses every new user (test fixture), signed in as admin
+		// given: the hook of the test project succeeds; the table of the waiting events is missing, so saving fails after
+		// the hook; signed in as admin
 		a := support.Start(t, testProject(func(p auth.Options, o *auth.Options) { o.OnUserChange, o.Migrations = p.OnUserChange, p.Migrations }))
-		refuseNewUsersAtCommit(t, a)
+		dropOutbox(t, a)
 		token := adminToken(t, a)
-		events := outboxCount(t, a)
 
 		// when: admin creates clara
 		w := a.Do(http.MethodPost, "/auth/users", map[string]string{"name": "clara", "role": "user", "password": claraSecret}, token, "")
@@ -414,8 +413,8 @@ func TestTC012_028_HookFailsOrChangeFailsAfterIt(t *testing.T) {
 		if w.Code < 400 {
 			t.Fatalf("status %d, want an error", w.Code)
 		}
-		if userID(a, "clara") != "" || len(support.HookCalls(t, a.Pool)) != 0 || outboxCount(t, a) != events {
-			t.Fatal("clara, a row of the hook or an event stayed")
+		if userID(a, "clara") != "" || len(support.HookCalls(t, a.Pool)) != 0 {
+			t.Fatal("clara or a row of the hook stayed")
 		}
 	})
 	t.Run("first admin at the start", func(t *testing.T) {
@@ -470,26 +469,6 @@ func hookReportsUniqueViolation(t *testing.T) {
 	}
 }
 
-// 012 TC-052 — a database from before the switch takes a new role (S-039, S-025).
-func TestTC012_052_OldDatabaseTakesANewRole(t *testing.T) {
-	// given: the old database after the migration step of TC-030; the role set of the test project with guest, signed
-	// in as admin
-	pool := oldDatabaseMigrated(t)
-	a := support.Start(t, support.OnDatabase(pool), withRoles(tokencheck.RoleGuest))
-	token := adminToken(t, a)
-
-	// when: admin creates clara as editor
-	w := a.Do(http.MethodPost, "/auth/users", map[string]string{"name": "clara", "role": "editor", "password": claraSecret}, token, "")
-
-	// then
-	if w.Code != http.StatusCreated {
-		t.Fatalf("status %d, want 201: %s", w.Code, w.Body)
-	}
-	if got := roleInList(t, a, token, "clara"); got != "editor" {
-		t.Fatalf("clara listed with %q, want editor", got)
-	}
-}
-
 // countedAsFailure tells whether the login brake holds one failed attempt of anna already: four more wrong passwords
 // reach its limit of five only then, and anna's next sign-in is refused with 429.
 func countedAsFailure(a *support.App) bool {
@@ -536,16 +515,11 @@ func sessionOpen(t *testing.T, a *support.App, id string) bool {
 	return open
 }
 
-// refuseNewUsersAtCommit installs a deferred constraint trigger that refuses every new user at the end of its
-// transaction (after the hook ran).
-func refuseNewUsersAtCommit(t *testing.T, a *support.App) {
+// dropOutbox removes the table of the waiting events.
+func dropOutbox(t *testing.T, a *support.App) {
 	t.Helper()
-	if _, err := a.Pool.Exec(context.Background(), `
-		CREATE FUNCTION refuse_new_user() RETURNS trigger LANGUAGE plpgsql AS $$
-		BEGIN RAISE EXCEPTION 'new users refused (test fixture)'; END $$;
-		CREATE CONSTRAINT TRIGGER refuse_new_user AFTER INSERT ON users
-			DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION refuse_new_user();`); err != nil {
-		t.Fatalf("given: trigger: %v", err)
+	if _, err := a.Pool.Exec(context.Background(), "DROP TABLE event_outbox"); err != nil {
+		t.Fatalf("given: %v", err)
 	}
 }
 

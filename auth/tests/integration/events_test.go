@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -199,6 +200,46 @@ func TestTC008_008_EventOfAChangeArrivesAtLeastOnce(t *testing.T) {
 				t.Errorf("processing in trace %s, want the trace of the request %s", deliveries[0].TraceID, want)
 			}
 		})
+	}
+}
+
+// TC-008, the example added by 050 — two changes while RabbitMQ is away arrive in their order.
+func TestTC008_008_EventsWaitingForRabbitMQKeepTheirOrder(t *testing.T) {
+	// given: the auth service without a connection to RabbitMQ; an admin creates a person and deactivates it
+	b := messagingtest.FromEnv(t)
+	b.Setup(t, templateRegistry(t, ""))
+	logs, rec := &messagingtest.Logs{}, &messagingtest.Recorder{}
+	messagingtest.Connect(t, b.Config(consumer, "", logs), logs).Subscribe(userChanged, rec.Handler(nil))
+	proxy := messagingtest.NewProxy(t, b.URL)
+	proxy.Cut()
+	a := support.Start(t, brokerEnv(b, proxy.URL())...)
+	token := adminToken(t, a)
+	created := a.Do(http.MethodPost, "/auth/users", map[string]string{"name": "clara", "role": "user", "password": claraSecret}, token, "")
+	if created.Code != http.StatusCreated {
+		t.Fatalf("given: create %d: %s", created.Code, created.Body)
+	}
+	id, _ := support.Body(t, created)["user_id"].(string)
+	if w := a.Do(http.MethodPost, "/auth/users/"+id+"/deactivate", nil, token, ""); w.Code != http.StatusOK {
+		t.Fatalf("given: deactivate %d: %s", w.Code, w.Body)
+	}
+
+	// when: RabbitMQ is there again
+	proxy.Restore()
+	messagingtest.Eventually(waitEvent, func() bool { return len(about(rec, id)) >= 2 })
+
+	// then
+	var states []string
+	for _, d := range about(rec, id) {
+		var body struct {
+			Status string `json:"status"`
+		}
+		if err := json.Unmarshal(d.Delivery.Body, &body); err != nil {
+			t.Fatal(err)
+		}
+		states = append(states, body.Status)
+	}
+	if !slices.Equal(states, []string{"active", "deactivated"}) {
+		t.Errorf("events %v, want active, then deactivated; log of the service:\n%s", states, a.Logs.String())
 	}
 }
 

@@ -13,11 +13,10 @@ import (
 )
 
 const (
-	kitPath         = "github.com/ingogascher/go-service-kit"
-	modsvcFixture   = "modsvc"
-	authsvcFixture  = "authsvc"
-	authSchema      = "testdata/auth-schema.json"
-	authSchemaNotiz = "testdata/auth-schema-notiz.json"
+	kitPath        = "github.com/ingogascher/go-service-kit"
+	modsvcFixture  = "modsvc"
+	authsvcFixture = "authsvc"
+	authSchema     = "testdata/auth-schema.json"
 )
 
 // withModuleSource points the fixture at the module of this repository (replace), as a project that builds against
@@ -84,25 +83,6 @@ func TestTC012_037_OverviewWithPackagesOfTheModule(t *testing.T) {
 		}
 		if !strings.Contains(details(page, "login"), "sessions") {
 			t.Errorf("login without its table sessions:\n%s", details(page, "login"))
-		}
-		model := read(t, root, dataModel)
-		if !containsWord(model, "users") || !containsWord(model, "event_outbox") {
-			t.Errorf("data model without the module's tables:\n%s", model)
-		}
-	})
-	t.Run("as above, with the project migration notiz", func(t *testing.T) {
-		// given: the fixture authsvc with the project migration notiz
-		root := fixture(t, authsvcFixture)
-		withModuleSource(t, root)
-		write(t, root, "cmd/auth-service/migrations/0001_notiz.sql", "CREATE TABLE notiz (id bigserial PRIMARY KEY, text text NOT NULL);\n")
-
-		// when
-		generateWith(t, root, authSchemaNotiz)
-
-		// then
-		model := read(t, root, dataModel)
-		if !containsWord(model, "notiz") || containsWord(model, "schema_migrations") || containsWord(model, "go_service_kit_migrations") {
-			t.Errorf("data model not with notiz, or with the bookkeeping tables:\n%s", model)
 		}
 	})
 }

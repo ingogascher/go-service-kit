@@ -2,194 +2,110 @@ package integration
 
 import (
 	"context"
-	"io/fs"
-	"os"
+	"errors"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
-	"github.com/ingogascher/go-service-kit/auth/internal/shared/db"
-	"github.com/ingogascher/go-service-kit/postgres"
+	"github.com/ingogascher/go-service-kit/database"
+	"github.com/ingogascher/go-service-kit/database/databasetest"
+
+	"github.com/ingogascher/go-service-kit/auth/internal/shared/migrations"
 )
 
-// projectFiles are the project migrations of a fixture under testdata/ (nil: none).
-func projectFiles(dir string) fs.FS {
-	if dir == "" {
-		return nil
-	}
-	return os.DirFS("testdata/" + dir)
+// note is a table the migrations of the test create.
+type note struct {
+	ID   string `gorm:"primaryKey"`
+	Text string `gorm:"not null"`
 }
 
-// emptyDatabase is the disposable database without any table.
-func emptyDatabase(t *testing.T) *pgxpool.Pool {
-	t.Helper()
-	pool, err := postgres.Open(context.Background(), os.Getenv("TEST_DATABASE_URL"))
-	if err != nil {
-		t.Fatalf("given: %v", err)
-	}
-	t.Cleanup(pool.Close)
-	if _, err := pool.Exec(context.Background(), "DROP SCHEMA public CASCADE; CREATE SCHEMA public"); err != nil {
-		t.Fatalf("given: reset: %v", err)
-	}
-	return pool
+// creates is a migration that creates the table and then ends with the error (nil: succeeds).
+func creates(id, table string, err error) database.Migration {
+	return database.Migration{ID: id, Up: func(tx *gorm.DB) error {
+		return errors.Join(tx.Table(table).Migrator().CreateTable(&note{}), err)
+	}}
 }
 
-// oldDatabase is the old database (standard test data): the auth service of the template just before the switch.
-func oldDatabase(t *testing.T) *pgxpool.Pool {
+// booked are the IDs in the bookkeeping, in their order (none if it does not exist).
+func booked(t *testing.T, db *gorm.DB, table string) []string {
 	t.Helper()
-	pool := emptyDatabase(t)
-	sql, err := os.ReadFile("testdata/bestand.sql")
-	if err != nil {
+	ids := []string{}
+	if !db.Migrator().HasTable(table) {
+		return ids
+	}
+	if err := db.Table(table).Order(clause.OrderByColumn{Column: clause.Column{Name: "id"}}).Pluck("id", &ids).Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(context.Background(), string(sql)); err != nil {
-		t.Fatalf("given: old database: %v", err)
-	}
-	return pool
+	return ids
 }
 
-// oldDatabaseMigrated is the old database after the migration step of TC-030.
-func oldDatabaseMigrated(t *testing.T) *pgxpool.Pool {
-	t.Helper()
-	pool := oldDatabase(t)
-	if err := db.Run(context.Background(), pool, db.Module(), db.Project(projectFiles("projekt-bestand"))); err != nil {
-		t.Fatalf("given: migration step: %v", err)
+// idsOf are the IDs of the migrations of the set.
+func idsOf(set database.MigrationSet) []string {
+	ids := []string{}
+	for _, m := range set.Migrations {
+		ids = append(ids, m.ID)
 	}
-	return pool
+	return ids
 }
 
-// tableExists tells whether the table exists.
-func tableExists(t *testing.T, pool *pgxpool.Pool, name string) bool {
-	t.Helper()
-	var ok bool
-	if err := pool.QueryRow(context.Background(), "SELECT to_regclass($1) IS NOT NULL", name).Scan(&ok); err != nil {
-		t.Fatal(err)
-	}
-	return ok
-}
-
-// recorded are the versions in the bookkeeping table (none if it does not exist).
-func recorded(t *testing.T, pool *pgxpool.Pool, table string) []int {
-	t.Helper()
-	if !tableExists(t, pool, table) {
-		return nil
-	}
-	rows, err := pool.Query(context.Background(), "SELECT version FROM "+pgx.Identifier{table}.Sanitize()+" ORDER BY version")
-	if err != nil {
-		t.Fatal(err)
-	}
-	versions, err := pgx.CollectRows(rows, pgx.RowTo[int])
-	if err != nil {
-		t.Fatal(err)
-	}
-	return versions
-}
-
-// moduleVersions are the numbers of the module's own migrations.
-func moduleVersions(t *testing.T) []int {
-	t.Helper()
-	files, err := fs.Glob(db.Module().Files, "*.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var out []int
-	for _, f := range files {
-		n, err := strconv.Atoi(strings.SplitN(f, "_", 2)[0])
-		if err != nil {
-			t.Fatal(err)
-		}
-		out = append(out, n)
-	}
-	return out
-}
-
-// 012 TC-029 — migrations: the module first, booked apart (S-036, S-037, S-038).
-func TestTC012_029_ModuleFirstBookedApart(t *testing.T) { //nolint:gocyclo // one table of cases, each with its own check
+// 050 TC-010 (ersetzt 012 TC-029) — migrations as Go code: those of the module first, those of the project after them,
+// booked apart; a failing one leaves nothing and ends the run (S-009, S-010).
+func TestTC050_010_ModuleFirstBookedApart(t *testing.T) {
+	failure := errors.New("test failure")
+	kit := migrations.Kit()
+	threeOfKit := database.MigrationSet{Table: kit.Table, Migrations: []database.Migration{
+		creates("0001_first", "first", nil), creates("0002_second", "second", failure), creates("0003_third", "third", nil)}}
 	cases := []struct {
-		name          string
-		failingModule bool
-		project       string // fixture of the project migrations ("" none)
-		wantErr       string // "" success
+		name        string
+		kit         database.MigrationSet
+		own         []database.Migration
+		wantErr     string // "" success
+		wantKit     []string
+		wantProject []string
+		there, gone []string // tables
 	}{
-		{"no project migrations", false, "", ""},
-		{"project migration 0001", false, "projekt-notiz", ""},
-		{"a module migration fails", true, "projekt-notiz", "0002_kaputt.sql"},
-		{"project migration 0001 fails", false, "projekt-notiz-kaputt", "0001_notiz.sql"},
+		{"none of the project", kit, nil, "", idsOf(kit), nil, []string{"users", "sessions", "event_outbox"}, nil},
+		{"one of the project", kit, []database.Migration{creates("0001_note", "note", nil)}, "", idsOf(kit), []string{"0001_note"},
+			[]string{"users", "note"}, nil},
+		{"the second of three of the module fails", threeOfKit, []database.Migration{creates("0001_note", "note", nil)}, "0002_second",
+			[]string{"0001_first"}, nil, []string{"first"}, []string{"second", "third", "note"}},
+		{"the one of the project fails", kit, []database.Migration{creates("0001_note", "note", failure)}, "0001_note",
+			idsOf(kit), nil, []string{"users"}, []string{"note"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			// given: an empty disposable database; the module's migrations (or those of the fixture with a failing one)
-			pool := emptyDatabase(t)
-			module := db.Module()
-			if tc.failingModule {
-				module.Files = os.DirFS("testdata/modul-kaputt")
-			}
+			// given: an empty database, the migrations of module and project of the case
+			db := databasetest.Empty(t, databasetest.URL(t))
 
-			// when: the migration step runs
-			err := db.Run(context.Background(), pool, module, db.Project(projectFiles(tc.project)))
+			// when: the migrations run
+			err := database.Migrate(context.Background(), db, tc.kit, migrations.Project(tc.own))
 
 			// then
-			project := db.Project(nil).Table
-			switch {
-			case tc.wantErr == "" && err != nil:
-				t.Fatalf("migration step failed: %v", err)
-			case tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)):
+			if tc.wantErr == "" && err != nil {
+				t.Fatalf("migrations failed: %v", err)
+			}
+			if tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)) {
 				t.Fatalf("error %v, want one naming %s", err, tc.wantErr)
 			}
-			switch tc.name {
-			case "no project migrations":
-				if !tableExists(t, pool, "users") || !slices.Equal(recorded(t, pool, module.Table), moduleVersions(t)) {
-					t.Fatalf("module tables or bookkeeping missing: %v", recorded(t, pool, module.Table))
+			if got := booked(t, db, migrations.KitTable); !slices.Equal(got, tc.wantKit) {
+				t.Errorf("booked for the module %v, want %v", got, tc.wantKit)
+			}
+			if got := booked(t, db, migrations.ProjectTable); !slices.Equal(got, tc.wantProject) {
+				t.Errorf("booked for the project %v, want %v", got, tc.wantProject)
+			}
+			for _, table := range tc.there {
+				if !db.Migrator().HasTable(table) {
+					t.Errorf("table %s is missing", table)
 				}
-			case "project migration 0001":
-				if !tableExists(t, pool, "notiz") || !slices.Equal(recorded(t, pool, project), []int{1}) ||
-					!slices.Equal(recorded(t, pool, module.Table), moduleVersions(t)) {
-					t.Fatalf("notiz %v, project %v, module %v", tableExists(t, pool, "notiz"), recorded(t, pool, project), recorded(t, pool, module.Table))
-				}
-			case "a module migration fails":
-				if tableExists(t, pool, "notiz") {
-					t.Fatal("the project migration ran")
-				}
-			case "project migration 0001 fails":
-				if !tableExists(t, pool, "users") || !slices.Equal(recorded(t, pool, module.Table), moduleVersions(t)) {
-					t.Fatal("the module's migrations are not applied")
+			}
+			for _, table := range tc.gone {
+				if db.Migrator().HasTable(table) {
+					t.Errorf("table %s is there", table)
 				}
 			}
 		})
-	}
-}
-
-// 012 TC-030 — switch of an old database (S-038, S-039).
-func TestTC012_030_SwitchOfAnOldDatabase(t *testing.T) {
-	// given: the old database; project migrations: the adopted 0004 (profile) and a new 0001 (notiz)
-	pool := oldDatabase(t)
-
-	// when: the migration step runs
-	err := db.Run(context.Background(), pool, db.Module(), db.Project(projectFiles("projekt-bestand")))
-
-	// then
-	if err != nil {
-		t.Fatalf("migration step failed: %v", err)
-	}
-	ctx := context.Background()
-	var users, open, events, profiles int
-	var roles string
-	if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM users), (SELECT string_agg(name || ':' || role, ',' ORDER BY name) FROM users),
-		(SELECT count(*) FROM sessions WHERE ended_at IS NULL), (SELECT count(*) FROM event_outbox), (SELECT count(*) FROM profile)`).
-		Scan(&users, &roles, &open, &events, &profiles); err != nil {
-		t.Fatal(err)
-	}
-	if users != 4 || roles != "admin:admin,anna:user,bernd:user,gast:guest" || open != 1 || events != 1 {
-		t.Fatalf("users %d (%s), open sessions %d, events %d", users, roles, open, events)
-	}
-	if profiles != 1 {
-		t.Fatalf("%d rows in profile, want 1 (0004 ran again)", profiles)
-	}
-	if !tableExists(t, pool, "notiz") {
-		t.Fatal("notiz missing")
 	}
 }

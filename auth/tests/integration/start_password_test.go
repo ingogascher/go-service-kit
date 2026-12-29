@@ -2,7 +2,6 @@ package integration
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -17,7 +16,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ingogascher/go-service-kit/auth"
-	"github.com/ingogascher/go-service-kit/auth/internal/shared/db"
 	"github.com/ingogascher/go-service-kit/auth/tests/support"
 	"github.com/ingogascher/go-service-kit/gateway"
 	"github.com/ingogascher/go-service-kit/tokencheck"
@@ -94,12 +92,6 @@ func startPasswordCases() []startPasswordCase {
 			}
 			return a
 		}, login(tokentest.Gast.Name, ownSecret), false, 4},
-		{"account from before the flag", oldDatabase, func(t *testing.T, pool *pgxpool.Pool) *support.App {
-			if err := db.Run(context.Background(), pool, db.Module()); err != nil {
-				t.Fatalf("migration step: %v", err)
-			}
-			return startWithFirstAdmin(t, pool)
-		}, func(a *support.App) *httptest.ResponseRecorder { return a.Refresh(support.StandardToken()) }, false, 4},
 		{"test user", support.ResetDatabase, func(t *testing.T, pool *pgxpool.Pool) *support.App {
 			env, _, _ := support.Prepare(t, support.OnDatabase(pool), support.WithEnv(environmentName, "test"))
 			if err := seed(auth.SeedTestUsers, env); err != nil {

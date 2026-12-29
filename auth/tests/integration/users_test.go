@@ -8,11 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
 	"github.com/ingogascher/go-service-kit/tokencheck/tokentest"
 
-	"github.com/ingogascher/go-service-kit/auth/internal/shared/users"
 	"github.com/ingogascher/go-service-kit/auth/tests/support"
 )
 
@@ -359,37 +356,5 @@ func TestCreateUserNameRule(t *testing.T) {
 				t.Errorf("%d users, want %d (none added)", n, len(tokentest.StandardUsers))
 			}
 		})
-	}
-}
-
-// The search for the active admins reads users through an index, not by a full scan.
-func TestActiveAdminsQueryUsesAnIndex(t *testing.T) {
-	// given: the database after all migrations with 10,000 users and 3 active admins; statistics updated
-	ctx := context.Background()
-	pool := support.ResetDatabase(t)
-	for _, seed := range []string{
-		"INSERT INTO users (name, role, password_hash) SELECT 'nutzer' || g, 'user', 'x' FROM generate_series(1, 10000) g",
-		"INSERT INTO users (name, role, password_hash) SELECT 'admin' || g, 'admin', 'x' FROM generate_series(1, 3) g",
-		"ANALYZE users",
-	} {
-		if _, err := pool.Exec(ctx, seed); err != nil {
-			t.Fatalf("given: %v", err)
-		}
-	}
-
-	// when
-	rows, err := pool.Query(ctx, "EXPLAIN "+users.ActiveAdminsQuery)
-	if err != nil {
-		t.Fatal(err)
-	}
-	plan, err := pgx.CollectRows(rows, pgx.RowTo[string])
-
-	// then
-	if err != nil {
-		t.Fatal(err)
-	}
-	text := strings.Join(plan, "\n")
-	if strings.Contains(text, "Seq Scan on users") || !strings.Contains(text, "Index") {
-		t.Fatalf("plan reads users without an index:\n%s", text)
 	}
 }
