@@ -9,8 +9,8 @@ verdrahtet nur noch: Konfiguration, Routentabelle, Rollen-Set und seine Erweiter
 | Paket | Inhalt |
 |---|---|
 | `gateway` | API-Gateway: Weiterleiten nach Routentabelle, Token-Prüfung, Rolle je Weg, Erneuern, Herkunft, Präfix-Wege, WebSocket, Grenze und Lesezeit je Weg, Client-Adresse; `gateway.Main(gateway.Project{…})` |
-| `auth` | Auth-Service: Login, Erneuern, Logout, eigener Benutzer, Passwort, Startpasswort, Benutzerverwaltung, Testpersonen, Benutzer-Events; `auth.Main(auth.Options{…})` |
-| `auth/events` | eingebettetes Event-Schema `auth.user_changed.v1` mit Beispielen und Gegenbeispielen |
+| `auth` | Auth-Service: Login, Erneuern, Logout, eigener Benutzer, Passwort, Startpasswort, Benutzerverwaltung samt Löschen, Testpersonen, Benutzer-Events; `auth.Main(auth.Options{…})` |
+| `auth/events` | eingebettete Event-Schemas `auth.user_changed.v1` und `auth.user_deleted.v1` mit Beispielen und Gegenbeispielen |
 | `contracts`, `cmd/contracts` | schreibt die Events des Moduls in die Registry eines Vertrags-Repos (`sync`) bzw. vergleicht (`check`) |
 | `tokencheck` | Token-Prüfung, Routentabelle der Services (`Register`), Rollen-Set; `tokencheck/tokentest` für Tests |
 | `messaging`, `rabbitmqsetup`, `cmd/rabbitmq-setup` | Events über RabbitMQ: Outbox, Empfang, Aufbau aus der Registry |
@@ -357,10 +357,20 @@ einem Admin zurückgesetztes Passwort. Das gilt immer, eine Einstellung dafür g
 - **Trotz Änderung gesperrt:** Erneuert das Gateway im selben Moment ein abgelaufenes Token, kann der Browser noch ein gesperrtes
   behalten. Bei 403 `password_change_required` ruft das Frontend darum zuerst `POST /auth/refresh` auf und zeigt die Seite nur, wenn
   `must_change_password` dann noch wahr ist.
-- **Grenze:** Setzt ein Admin ein Passwort zurück, sperrt er ein Konto oder ändert er eine Rolle, gilt das im Auth-Service sofort: Die
-  Benutzerverwaltung und das Ändern des Passworts prüfen Sitzung, Konto und Rolle in der Datenbank. An anderen Services und in der
-  Antwort von `/auth/me` gilt ein schon ausgestelltes Token noch bis zu seinem Ablauf (`AUTH_TOKEN_TTL`).
+- **Grenze:** Setzt ein Admin ein Passwort zurück, sperrt er ein Konto oder ändert er eine Rolle, gilt das im Auth-Service sofort:
+  Benutzerverwaltung, Ändern des Passworts und `/auth/me` prüfen Sitzung, Konto und Rolle in der Datenbank (401, ohne Datenbank 503). An
+  anderen Services gilt ein schon ausgestelltes Token noch bis zu seinem Ablauf (`AUTH_TOKEN_TTL`).
 - **Ablehnung:** Ein neues Passwort, das dem bisherigen gleicht, ist 422 `{"error": "invalid_user", "reason": "equals_current"}`.
+
+### Konto löschen (`DELETE /auth/users/{id}`)
+Ein Admin löscht ein Konto sofort und endgültig, samt Sitzungen; der Name ist danach wieder frei. Der letzte aktive Admin bleibt: 409 `last_admin`.
+
+- **Meldung:** Andere Services erfahren es über `auth.user_deleted.v1` mit ID und Zeitpunkt, gespeichert in derselben Transaktion. Wer Daten zu der Person
+  hält, löscht sie dann. Ist RabbitMQ nicht erreichbar, folgt die Meldung später.
+- **Wartende Events:** `auth.user_changed.v1` über die Person, die noch nicht gesendet sind, entfallen. Hat sie als Admin andere wartende Events ausgelöst, gehen
+  diese ohne ihren Benutzer hinaus. Wird gerade eines gesendet, wartet das Löschen darauf; nach der Meldung kommt keine Änderung mehr.
+- **Kein Hook:** `auth.Options.OnUserChange` wird beim Löschen nicht aufgerufen. Eigene Daten eines Projekts am Konto löscht das Modul nicht.
+- **Einrichten:** den Weg in die Routentabelle des Gateways eintragen und das Event in die Registry (`cmd/contracts sync`).
 
 ### Testpersonen (`auth.Options.TestUsers`, Befehle `seed` und `seed-large`)
 Konten für die Entwicklung mit festen IDs und einem gemeinsamen Passwort. Das Projekt nennt sie, das Modul legt sie an.
@@ -421,7 +431,7 @@ auth.Main(auth.Options{TestUsers: auth.TestUsers{
   Admin und die Testpersonen, dort einmal je Art, wenn sich Rolle und Sperre zugleich ändern), mit Benutzer-ID, Art, Rolle und Status, in der Transaktion der Änderung (`auth.DB`, mit dem ORM). Abgelehnte Änderungen
   rufen ihn nicht auf, ebenso wenig ein Aufruf ohne Änderung (Rolle ändern auf die Rolle, die der Benutzer schon hat,
   Deaktivieren eines Deaktivierten, Reaktivieren eines Aktiven: Antwort 200 mit dem Benutzer, ohne Event und Logzeile). Meldet er einen Fehler, findet die Änderung nicht statt: Antwort 500, kein Event; beim ersten
-  Admin startet der Auth-Service nicht.
+  Admin startet der Auth-Service nicht. Beim Löschen eines Kontos läuft er nicht (*Konto löschen*).
 
 ### Migrationen des Projekts (`auth.Options.Migrations`)
 - **Vorgabe:** keine. Der Befehl `migrate` wendet erst die Migrationen des Moduls an (Buchhaltung `kit_migrations`), dann die des
