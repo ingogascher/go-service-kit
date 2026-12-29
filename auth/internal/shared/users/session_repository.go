@@ -54,6 +54,11 @@ func (r SessionRepository) EndAll(ctx context.Context, userID, keep string) erro
 	return r.end(open)
 }
 
+// DeleteAll removes every session of the user.
+func (r SessionRepository) DeleteAll(ctx context.Context, userID string) error {
+	return r.db.WithContext(ctx).Where(map[string]any{"user_id": userID}).Delete(&sessionRow{}).Error
+}
+
 func (r SessionRepository) end(sessions *gorm.DB) error {
 	return sessions.Model(&sessionRow{}).Where(clause.Eq{Column: "ended_at", Value: nil}).
 		UpdateColumn("ended_at", time.Now().UTC()).Error

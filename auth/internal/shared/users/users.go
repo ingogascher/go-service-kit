@@ -1,5 +1,5 @@
 // Package users stores the users and their sessions in the database of the auth service. Names are unique regardless
-// of case; the last active admin can neither be deactivated nor lose the admin role.
+// of case; the last active admin can neither be deactivated or deleted nor lose the admin role.
 package users
 
 import (
@@ -28,7 +28,7 @@ var (
 )
 
 // Store changes users and sessions, each change in one transaction. Every change of a user (create, role, deactivate,
-// reactivate) stores ChangedEvent in its transaction.
+// reactivate) stores ChangedEvent in its transaction, a deletion DeletedEvent.
 type Store struct {
 	db     *gorm.DB
 	outbox Outbox
@@ -160,17 +160,9 @@ func (s *Store) change(ctx context.Context, id string, edit func(tx *gorm.DB, u 
 	}
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		repository := NewUserRepository(tx)
-		// Lock the admins first, so two changes cannot each leave the other as last admin.
-		if _, err := repository.LockActiveAdmins(ctx); err != nil {
-			return err
-		}
+		var others int
 		var err error
-		if u, err = found(repository.LockByID(ctx, id)); err != nil {
-			return err
-		}
-		// Count only now: a query that waited for a lock does not see an admin who came up meanwhile.
-		others, err := repository.OtherActiveAdmins(ctx, id)
-		if err != nil {
+		if u, others, err = lock(ctx, repository, id); err != nil {
 			return err
 		}
 		if err := edit(tx, &u, others); err != nil {
@@ -189,6 +181,21 @@ func (s *Store) change(ctx context.Context, id string, edit func(tx *gorm.DB, u 
 		return User{}, false, err
 	}
 	return u, true, nil
+}
+
+// lock is the user, locked until the transaction ends, and the number of other active admins.
+func lock(ctx context.Context, repository UserRepository, id string) (User, int, error) {
+	// Lock the admins first, so two changes cannot each leave the other as last admin.
+	if _, err := repository.LockActiveAdmins(ctx); err != nil {
+		return User{}, 0, err
+	}
+	u, err := found(repository.LockByID(ctx, id))
+	if err != nil {
+		return User{}, 0, err
+	}
+	// Count only now: a query that waited for a lock does not see an admin who came up meanwhile.
+	others, err := repository.OtherActiveAdmins(ctx, id)
+	return u, others, err
 }
 
 // lastAdmin tells whether u is an active admin and no other active admin exists.
@@ -233,8 +240,36 @@ func (s *Store) SetActive(ctx context.Context, id string, active bool) (User, bo
 	})
 }
 
-// Delete removes the user for good.
-func (s *Store) Delete(context.Context, string) error { return errors.New("not implemented") }
+// Delete removes the user with his sessions for good and stores DeletedEvent; the last active admin stays
+// (ErrLastAdmin).
+func (s *Store) Delete(ctx context.Context, id string) error {
+	id, ok := CanonicalID(id)
+	if !ok {
+		return ErrNotFound
+	}
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		repository := NewUserRepository(tx)
+		u, others, err := lock(ctx, repository, id)
+		if err != nil {
+			return err
+		}
+		if lastAdmin(&u, others) {
+			return ErrLastAdmin
+		}
+		if err := NewSessionRepository(tx).DeleteAll(ctx, id); err != nil {
+			return err
+		}
+		if _, err := repository.Delete(ctx, id); err != nil {
+			return err
+		}
+		return s.recordDeletion(ctx, tx, id)
+	})
+	if err != nil {
+		return err
+	}
+	s.sent()
+	return nil
+}
 
 // ChangePassword stores the hash of the password the user chose and ends every session of the user except keep.
 // ErrPasswordChanged if the stored hash is no longer verified, the one the current password was checked against:

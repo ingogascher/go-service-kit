@@ -39,23 +39,37 @@ type outboxRepository struct{ db *gorm.DB }
 
 // add stores the event behind the others.
 func (r outboxRepository) add(ctx context.Context, e Event) error {
-	carried := propagation.MapCarrier{}
-	maps.Copy(carried, e.Trace)
-	e.User.writeTo(carried)
-	trace, err := json.Marshal(carried)
+	trace, err := traceColumn(e)
 	if err != nil {
 		return err
 	}
 	return r.db.WithContext(ctx).Create(&outboxRow{
-		ID: e.ID, Name: e.Name, OccurredAt: e.OccurredAt, Body: string(e.Body), Trace: string(trace)}).Error
+		ID: e.ID, Name: e.Name, OccurredAt: e.OccurredAt, Body: string(e.Body), Trace: trace}).Error
+}
+
+// traceColumn is the trace of the event with its user, as JSON.
+func traceColumn(e Event) (string, error) {
+	carried := propagation.MapCarrier{}
+	maps.Copy(carried, e.Trace)
+	e.User.writeTo(carried)
+	trace, err := json.Marshal(carried)
+	return string(trace), err
 }
 
 // oldest are the first events in their order, at most limit, locked until the transaction ends.
 func (r outboxRepository) oldest(ctx context.Context, limit int) ([]storedEvent, error) {
+	return r.list(r.db.WithContext(ctx).Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).Limit(limit))
+}
+
+// all are all events in their order, not locked.
+func (r outboxRepository) all(ctx context.Context) ([]storedEvent, error) {
+	return r.list(r.db.WithContext(ctx))
+}
+
+// list are the events the query finds, in their order.
+func (r outboxRepository) list(query *gorm.DB) ([]storedEvent, error) {
 	var rows []outboxRow
-	err := r.db.WithContext(ctx).Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).
-		Order(clause.OrderByColumn{Column: clause.PrimaryColumn}).Limit(limit).Find(&rows).Error
-	if err != nil {
+	if err := query.Order(clause.OrderByColumn{Column: clause.PrimaryColumn}).Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	events := make([]storedEvent, len(rows))
@@ -66,6 +80,20 @@ func (r outboxRepository) oldest(ctx context.Context, limit int) ([]storedEvent,
 		events[i] = storedEvent{position: row.Position, event: e}
 	}
 	return events, nil
+}
+
+// removeUser stores the event without the user who caused it.
+func (r outboxRepository) removeUser(ctx context.Context, stored storedEvent) error {
+	e := stored.event
+	delete(e.Trace, userIDHeader)
+	delete(e.Trace, userRoleHeader)
+	e.User = User{}
+	trace, err := traceColumn(e)
+	if err != nil {
+		return err
+	}
+	return r.db.WithContext(ctx).Model(&outboxRow{}).Where(clause.Eq{Column: clause.PrimaryColumn, Value: stored.position}).
+		UpdateColumn("trace", trace).Error
 }
 
 // remove deletes the event at the position.

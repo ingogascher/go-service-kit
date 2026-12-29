@@ -2,7 +2,6 @@ package messaging
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
@@ -36,9 +35,27 @@ func (o *Outbox) Add(ctx context.Context, tx *gorm.DB, e Event) error {
 	return nil
 }
 
-// Forget removes what the waiting events hold about the user.
-func (o *Outbox) Forget(context.Context, *gorm.DB, string, func(Event) bool) error {
-	return errors.New("not implemented")
+// Forget removes a deleted user from the waiting events, in the transaction tx of the deletion: the events isAbout picks
+// are not sent any more, the others stay in their place and no longer name the user who caused them. An event that is
+// being sent right now is locked by Run, so tx waits until it is out: an event stored after Forget always follows it.
+func (o *Outbox) Forget(ctx context.Context, tx *gorm.DB, userID string, isAbout func(Event) bool) error {
+	waiting := outboxRepository{db: tx}
+	events, err := waiting.all(ctx)
+	if err != nil {
+		return fmt.Errorf("messaging: reading the waiting events: %w", err)
+	}
+	for _, stored := range events {
+		switch {
+		case isAbout(stored.event):
+			err = waiting.remove(ctx, stored.position)
+		case stored.event.User.ID == userID:
+			err = waiting.removeUser(ctx, stored)
+		}
+		if err != nil {
+			return fmt.Errorf("messaging: forgetting a user in %s %s: %w", stored.event.Name, stored.event.ID, err)
+		}
+	}
+	return nil
 }
 
 // Wake asks Run to send at once (after a commit) instead of at its next interval.

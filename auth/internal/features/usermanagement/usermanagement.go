@@ -1,6 +1,6 @@
 // Package usermanagement lets an admin list users, create them (name, role, start password), change their role,
-// deactivate and reactivate them and reset their password. The last active admin can neither be deactivated nor lose
-// the admin role. A password an admin sets is a start password: the user has to change it. Deactivating and resetting the password end every session of the user.
+// deactivate and reactivate them, reset their password and delete them. The last active admin can neither be deactivated
+// or deleted nor lose the admin role. A password an admin sets is a start password: the user has to change it. Deactivating and resetting the password end every session of the user.
 package usermanagement
 
 import (
@@ -23,6 +23,7 @@ const (
 	EventRoleChanged   = "auth.user_role_changed"
 	EventDeactivated   = "auth.user_deactivated"
 	EventReactivated   = "auth.user_reactivated"
+	EventDeleted       = "auth.user_deleted"
 	EventPasswordReset = "auth.user_password_reset" //nolint:gosec // G101: an event name, no credential
 )
 
@@ -133,7 +134,13 @@ func (h *Handlers) Reactivate(w http.ResponseWriter, r *http.Request) {
 
 // Delete answers DELETE /auth/users/{id}.
 func (h *Handlers) Delete(w http.ResponseWriter, r *http.Request) {
-	jsonhttp.Error(w, http.StatusNotImplemented, h.Users.Delete(r.Context(), r.PathValue("id")).Error())
+	id, _ := users.CanonicalID(r.PathValue("id"))
+	if err := h.Users.Delete(r.Context(), id); err != nil {
+		h.fail(w, r, EventDeleted, err)
+		return
+	}
+	h.logSuccess(r, EventDeleted, id)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // ResetPassword answers POST /auth/users/{id}/password.
@@ -176,6 +183,22 @@ func (h *Handlers) answerChange(w http.ResponseWriter, r *http.Request, event st
 
 // answer writes the result of a change of the user in the path and logs it.
 func (h *Handlers) answer(w http.ResponseWriter, r *http.Request, event string, u users.User, err error) {
+	if err != nil {
+		h.fail(w, r, event, err)
+		return
+	}
+	h.logSuccess(r, event, u.ID)
+	jsonhttp.Write(w, http.StatusOK, web.UserOf(u))
+}
+
+// logSuccess logs that the admin changed the user with the ID.
+func (h *Handlers) logSuccess(r *http.Request, event, id string) {
+	admin, _ := tokencheck.IdentityFrom(r.Context())
+	web.Event(r.Context(), h.Logger, event, admin.UserID, web.ResultSuccess, slog.String("target_user_id", id))
+}
+
+// fail answers a change of the user in the path that did not happen.
+func (h *Handlers) fail(w http.ResponseWriter, r *http.Request, event string, err error) {
 	ctx := r.Context()
 	admin, _ := tokencheck.IdentityFrom(ctx)
 	switch {
@@ -184,11 +207,8 @@ func (h *Handlers) answer(w http.ResponseWriter, r *http.Request, event string, 
 	case errors.Is(err, users.ErrLastAdmin):
 		web.Event(ctx, h.Logger, event, admin.UserID, web.ResultRejected, slog.String("target_user_id", r.PathValue("id")), slog.String("reason", "last_admin"))
 		jsonhttp.Error(w, http.StatusConflict, "last_admin")
-	case err != nil:
-		h.unavailable(w, r, err)
 	default:
-		web.Event(ctx, h.Logger, event, admin.UserID, web.ResultSuccess, slog.String("target_user_id", u.ID))
-		jsonhttp.Write(w, http.StatusOK, web.UserOf(u))
+		h.unavailable(w, r, err)
 	}
 }
 

@@ -2,6 +2,7 @@ package users
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -25,9 +26,20 @@ type changed struct {
 	OccurredAt time.Time `json:"occurred_at"`
 }
 
+// DeletedEvent is the event about a user deleted for good (contract repository,
+// schemas/events/auth.user_deleted.v1.schema.json). It carries no name.
+const DeletedEvent = "auth.user_deleted.v1"
+
+// deleted is the payload of DeletedEvent.
+type deleted struct {
+	UserID     string    `json:"user_id"`
+	OccurredAt time.Time `json:"occurred_at"`
+}
+
 // Outbox stores an event in the transaction of a change and sends it after the commit (messaging.Outbox).
 type Outbox interface {
 	Add(ctx context.Context, tx *gorm.DB, e messaging.Event) error
+	Forget(ctx context.Context, tx *gorm.DB, userID string, isAbout func(messaging.Event) bool) error
 	Wake()
 }
 
@@ -47,6 +59,23 @@ func (s *Store) RecordChange(ctx context.Context, tx *gorm.DB, u User, kinds ...
 	}
 	now := time.Now().UTC()
 	e, err := messaging.NewEvent(ctx, ChangedEvent, changed{UserID: u.ID, Role: u.Role, Status: status, ChangedAt: now, OccurredAt: now})
+	if err != nil {
+		return err
+	}
+	return s.outbox.Add(ctx, tx, e)
+}
+
+// recordDeletion stores the event about the deleted user in the transaction of the deletion, in place of the waiting
+// events about his changes. The hook of the project is not called.
+func (s *Store) recordDeletion(ctx context.Context, tx *gorm.DB, id string) error {
+	isAbout := func(e messaging.Event) bool {
+		var about changed
+		return e.Name == ChangedEvent && json.Unmarshal(e.Body, &about) == nil && about.UserID == id
+	}
+	if err := s.outbox.Forget(ctx, tx, id, isAbout); err != nil {
+		return err
+	}
+	e, err := messaging.NewEvent(ctx, DeletedEvent, deleted{UserID: id, OccurredAt: time.Now().UTC()})
 	if err != nil {
 		return err
 	}
