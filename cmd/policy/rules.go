@@ -32,8 +32,8 @@ var conditionAt = map[string]int{
 	"Where": 0, "Not": 0, "Or": 0, "Having": 0, "First": 1, "Last": 1, "Take": 1, "Find": 1, "FirstOrInit": 1, "FirstOrCreate": 1, "Delete": 1,
 }
 
-// takesNames are the methods of the ORM whose text is the name of a column, a table or an association.
-var takesNames = []string{"Order", "Group", "Select", "Distinct", "Pluck", "Table", "Joins", "InnerJoins", "Preload"}
+// takesNames are the methods of the ORM whose text is the name of a column or an association, written out in the code.
+var takesNames = []string{"Order", "Group", "Select", "Distinct", "Pluck", "Joins", "InnerJoins", "Preload"}
 
 // outsideRepository are the methods of the ORM every code may call: they carry the context and hold a transaction.
 var outsideRepository = []string{"WithContext", "Transaction"}
@@ -80,8 +80,6 @@ func checkFile(pkg *packages.Package, file *ast.File, name string) []violation {
 			c.checkImport(n)
 		case *ast.CallExpr:
 			c.checkCall(n)
-		case *ast.CompositeLit:
-			c.checkLiteral(n)
 		case *ast.Field:
 			c.checkTag(n)
 		case *ast.Ident:
@@ -130,13 +128,20 @@ func (c *checker) checkCall(call *ast.CallExpr) {
 	if first, ok := conditionAt[method.Name()]; ok && len(call.Args) > first && c.isText(call.Args[first]) {
 		c.report(selector.Sel.Pos(), "Bedingung als Text in "+method.Name()+": mit map[string]any oder clause.Eq bauen")
 	}
-	if !slices.Contains(takesNames, method.Name()) {
-		return
+	if composed := method.Name() == "Table"; composed || slices.Contains(takesNames, method.Name()) {
+		c.checkNames(call, selector.Sel, composed)
 	}
+}
+
+// checkNames refuses text that is not a name in a call that takes names; only the name of a table may be composed.
+func (c *checker) checkNames(call *ast.CallExpr, method *ast.Ident, composed bool) {
 	for _, arg := range call.Args {
 		value := c.pkg.TypesInfo.Types[arg].Value
-		if value != nil && value.Kind() == constant.String && !nameOnly.MatchString(constant.StringVal(value)) {
-			c.report(selector.Sel.Pos(), "SQL als Text in "+method.Name()+": dort steht nur ein Name")
+		switch {
+		case value == nil && !composed && c.isText(arg):
+			c.report(method.Pos(), "zusammengesetzter Text in "+method.Name+": dort steht nur ein Name, ausgeschrieben")
+		case value != nil && value.Kind() == constant.String && !nameOnly.MatchString(constant.StringVal(value)):
+			c.report(method.Pos(), "SQL als Text in "+method.Name+": dort steht nur ein Name")
 		}
 	}
 }
@@ -148,21 +153,6 @@ func (c *checker) isText(e ast.Expr) bool {
 	}
 	basic, ok := t.Underlying().(*types.Basic)
 	return ok && basic.Info()&types.IsString != 0
-}
-
-// checkLiteral refuses the options of a row lock, such as SKIP LOCKED: not every database knows them.
-func (c *checker) checkLiteral(literal *ast.CompositeLit) {
-	named, ok := types.Unalias(c.pkg.TypesInfo.TypeOf(literal)).(*types.Named)
-	if !ok || !isOf(named.Obj(), clausePath, "Locking") {
-		return
-	}
-	for _, element := range literal.Elts {
-		if field, ok := element.(*ast.KeyValueExpr); ok {
-			if key, ok := field.Key.(*ast.Ident); ok && key.Name == "Options" {
-				c.report(field.Pos(), "Option der Zeilensperre: nicht jede Datenbank kennt sie")
-			}
-		}
-	}
 }
 
 // checkTag refuses what only one database knows in the tag of a table class.
@@ -186,8 +176,8 @@ func (c *checker) checkName(ident *ast.Ident) {
 	case *types.Func:
 		c.checkFunction(ident, object)
 	case *types.Var:
-		if isOf(object, ormPath, "Dialector") && object.IsField() {
-			c.report(ident.Pos(), "Frage nach der Datenbank: welche läuft, sagt nur DATABASE_URL")
+		if object.IsField() {
+			c.checkField(ident, object)
 		}
 	case *types.TypeName:
 		if isOf(object, clausePath, "Expr", "NamedExpr") {
@@ -196,6 +186,18 @@ func (c *checker) checkName(ident *ast.Ident) {
 		if !c.queries && isTableClass(object) {
 			c.report(ident.Pos(), "Tabellenklasse "+object.Name()+" außerhalb eines Repositorys")
 		}
+	}
+}
+
+// checkField refuses fields of the ORM that carry SQL as text or something only one database knows.
+func (c *checker) checkField(ident *ast.Ident, field *types.Var) {
+	switch {
+	case isOf(field, ormPath, "Dialector"):
+		c.report(ident.Pos(), "Frage nach der Datenbank: welche läuft, sagt nur DATABASE_URL")
+	case isOf(field, clausePath, "Raw"): // of a column or a table
+		c.report(ident.Pos(), "Name als roher Text (Raw)")
+	case isOf(field, clausePath, "Options"): // of a row lock, such as SKIP LOCKED
+		c.report(ident.Pos(), "Option der Zeilensperre: nicht jede Datenbank kennt sie")
 	}
 }
 
@@ -208,12 +210,26 @@ func (c *checker) checkFunction(ident *ast.Ident, function *types.Func) {
 		c.report(ident.Pos(), "SQL als Text ("+name+")")
 	case isMethod(function) && name == "DB":
 		c.report(ident.Pos(), "Zugriff am ORM vorbei (DB)")
-	case !c.queries && (isMethod(function) && !slices.Contains(outsideRepository, name) || name == "G"):
+	case !c.queries && (buildsQueries(function) && !slices.Contains(outsideRepository, name) || name == "G"):
 		c.report(ident.Pos(), "Abfrage ("+name+") außerhalb eines Repositorys")
 	}
 }
 
 func isMethod(f *types.Func) bool { return f.Signature().Recv() != nil }
+
+// buildsQueries: a method of the ORM's database, not of what a query answers, such as the type of a column.
+func buildsQueries(f *types.Func) bool {
+	receiver := f.Signature().Recv()
+	if receiver == nil {
+		return false
+	}
+	pointer, ok := receiver.Type().(*types.Pointer)
+	if !ok {
+		return false
+	}
+	named, ok := pointer.Elem().(*types.Named)
+	return ok && isOf(named.Obj(), ormPath, "DB")
+}
 
 // isOf: the object is one of the names in the package.
 func isOf(object types.Object, pkg string, names ...string) bool {
