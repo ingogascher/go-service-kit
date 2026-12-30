@@ -2,6 +2,15 @@
 
 Je Version: geänderte Migrationen, Wege und Events — oder dass sich nichts davon ändert.
 
+## v0.19.0
+
+`static-app` kann dem Browser erlauben, Ton und Video auch von genannten Hosts zu laden: `STATIC_APP_MEDIA_HOSTS=video.example.org`. Ohne die Einstellung bleibt der
+Sicherheitskopf, wie er war. Ein Eintrag, der kein einfacher Hostname ist, verhindert den Start.
+
+- **Migrationen:** keine Änderung.
+- **Wege:** keine Änderung.
+- **Events:** keine Änderung.
+
 ## v0.18.0
 
 Eine Datenbankabfrage bricht nach 3 Sekunden ab, auch wenn sie auf eine Sperre wartet, ebenso der Aufbau einer Verbindung. Der Wert ist fest. Der Auth-Service

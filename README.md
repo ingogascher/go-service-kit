@@ -92,6 +92,7 @@ RUN CGO_ENABLED=0 GOBIN=/out go install -trimpath -ldflags="-s -w" github.com/in
 |---|---|---|
 | `STATIC_APP_DIR` | Ordner mit der gebauten App; ohne `index.html` darin startet er nicht | `/srv/app` |
 | `STATIC_APP_NOT_PAGES` | Wege, die mit allem darunter nie die Seite der App bekommen, durch Komma getrennt: `/api,/auth` | keine |
+| `STATIC_APP_MEDIA_HOSTS` | Hosts, von denen der Browser außerdem Ton und Video laden darf, sonst nichts; nur über https, durch Komma getrennt: `video.example.org` | keine |
 | `LISTEN_ADDRESS` | Adresse des Servers | `:8080` |
 
 Dazu `OTEL_SERVICE_NAME`, `OTEL_RESOURCE_ATTRIBUTES` und `OTEL_EXPORTER_OTLP_ENDPOINT` wie bei jedem Service. `static-app healthcheck`

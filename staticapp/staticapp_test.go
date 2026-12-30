@@ -145,3 +145,57 @@ func TestAppWithoutItsPageIsAnError(t *testing.T) {
 		t.Fatalf("error %v, want one that names index.html", err)
 	}
 }
+
+// Audio and video may come from the named hosts, everything else only from the address of the app.
+func TestMediaHosts(t *testing.T) {
+	cases := []struct {
+		name  string
+		hosts []string
+		want  string // "": no directive of its own, so default-src applies
+	}{
+		{"none", nil, ""},
+		{"two", []string{"video.example.org", "audio.example.org"}, "media-src 'self' https://video.example.org https://audio.example.org"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// given
+			handler, err := staticapp.Handler(builtApp(), nil, tc.hosts...)
+			if err != nil {
+				t.Fatalf("given: %v", err)
+			}
+			w := httptest.NewRecorder()
+
+			// when
+			handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil))
+
+			// then
+			var got string
+			for _, directive := range strings.Split(w.Header().Get("Content-Security-Policy"), "; ") {
+				if strings.HasPrefix(directive, "media-src") {
+					got = directive
+				}
+			}
+			if got != tc.want {
+				t.Errorf("media-src %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// What is no plain host name could loosen the policy, so the server does not start.
+func TestMediaHostThatIsNone(t *testing.T) {
+	for _, host := range []string{"", "*", "*.example.org", "https://video.example.org", "video.example.org/a", "a.example; script-src *", "video example.org"} {
+		t.Run(host, func(t *testing.T) {
+			// given
+			app := builtApp()
+
+			// when
+			_, err := staticapp.Handler(app, nil, host)
+
+			// then
+			if err == nil {
+				t.Errorf("host %q is taken", host)
+			}
+		})
+	}
+}

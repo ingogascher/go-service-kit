@@ -15,7 +15,8 @@ import (
 const defaultDir = "/srv/app"
 
 // Run serves the app in STATIC_APP_DIR (default /srv/app) on LISTEN_ADDRESS (default :8080) until ctx ends, with logs
-// after the log contract on out and traces. STATIC_APP_NOT_PAGES names the paths that are no pages (/api,/auth).
+// after the log contract on out and traces. STATIC_APP_NOT_PAGES names the paths that are no pages (/api,/auth),
+// STATIC_APP_MEDIA_HOSTS the hosts audio and video may come from (video.example.org).
 func Run(ctx context.Context, getenv func(string) string, out io.Writer) error {
 	service, err := observability.ServiceFromEnv(getenv)
 	logger := observability.NewLogger(out, service)
@@ -27,7 +28,7 @@ func Run(ctx context.Context, getenv func(string) string, out io.Writer) error {
 	if dir == "" {
 		dir = defaultDir
 	}
-	handler, err := Handler(os.DirFS(dir), paths(getenv("STATIC_APP_NOT_PAGES")))
+	handler, err := Handler(os.DirFS(dir), entries(getenv("STATIC_APP_NOT_PAGES")), entries(getenv("STATIC_APP_MEDIA_HOSTS"))...)
 	if err != nil {
 		observability.Error(ctx, logger, "configuration invalid", err)
 		return err
@@ -45,8 +46,8 @@ func Run(ctx context.Context, getenv func(string) string, out io.Writer) error {
 	return err
 }
 
-// paths reads a list separated by commas.
-func paths(list string) []string {
+// entries reads a list separated by commas.
+func entries(list string) []string {
 	var out []string
 	for _, p := range strings.Split(list, ",") {
 		if p = strings.TrimSpace(p); p != "" {

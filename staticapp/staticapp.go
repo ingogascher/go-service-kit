@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"net/http"
 	"path"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -22,6 +23,9 @@ const (
 		"object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 )
 
+// hostName is a plain name with at least one dot: nothing in it can end a directive or stand for more than one host.
+var hostName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$`)
+
 // site is the app in memory.
 type site struct {
 	files    map[string]file // by URL path
@@ -31,11 +35,16 @@ type site struct {
 
 // Handler serves the app in files, read once; notPages are the paths (with everything below) that never answer with
 // its page. A path whose last part has an extension is a file, every other one a page. GET /healthz answers 200.
-func Handler(files fs.FS, notPages []string) (http.Handler, error) {
+// The browser may also load audio and video, nothing else, from mediaHosts over https (video.example.org).
+func Handler(files fs.FS, notPages []string, mediaHosts ...string) (http.Handler, error) {
 	for _, p := range notPages {
 		if !strings.HasPrefix(p, "/") || p != path.Clean(p) || p == "/" {
 			return nil, fmt.Errorf("path %q that is no page: it begins with / and does not end with it", p)
 		}
+	}
+	allowed, err := policyWith(mediaHosts)
+	if err != nil {
+		return nil, err
 	}
 	loaded, err := load(files)
 	if err != nil {
@@ -49,10 +58,25 @@ func Handler(files fs.FS, notPages []string) (http.Handler, error) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.HandleFunc("GET /", s.serve)
-	return withSecurityHeaders(mux), nil
+	return withSecurityHeaders(allowed, mux), nil
 }
 
-func withSecurityHeaders(next http.Handler) http.Handler {
+// policyWith is the policy that also lets audio and video come from these hosts.
+func policyWith(mediaHosts []string) (string, error) {
+	if len(mediaHosts) == 0 {
+		return policy, nil
+	}
+	allowed := policy + "; media-src 'self'"
+	for _, host := range mediaHosts {
+		if !hostName.MatchString(host) {
+			return "", fmt.Errorf("media host %q: it is a plain name like video.example.org", host)
+		}
+		allowed += " https://" + host
+	}
+	return allowed, nil
+}
+
+func withSecurityHeaders(policy string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", policy)
 		w.Header().Set("X-Content-Type-Options", "nosniff")
